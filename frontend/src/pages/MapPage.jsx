@@ -1,0 +1,200 @@
+import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { Circle, CircleMarker, MapContainer, Popup, TileLayer, useMap, useMapEvents } from 'react-leaflet'
+import { api } from '../api'
+import { useMeta } from '../context'
+import { ErrorBox, Stars, StatusBadge, ToiletCard } from '../components/common'
+import { TILE_ATTR, TILE_URL } from '../components/ToiletFields'
+import { fmtDistance, fmtRating, num } from '../util'
+
+const TAIPEI_MAIN = [25.0478, 121.517]
+const RADII = [300, 500, 1000, 2000, 5000]
+const STATUS_COLOR = { Open: '#1c7ed6', TemporarilyClosed: '#f08c00', PermanentlyClosed: '#868e96' }
+
+// 離開頁面再回來時保留搜尋狀態
+const saved = {
+  center: TAIPEI_MAIN, zoom: 16, radius: 500, categoryId: '', amenityIds: [],
+  openNow: false, minRating: '', keyword: '', activeQ: '',
+}
+
+function MapEvents({ onPick }) {
+  useMapEvents({
+    click: (e) => onPick([e.latlng.lat, e.latlng.lng]),
+    dragend: (e) => { const c = e.target.getCenter(); onPick([c.lat, c.lng]) },
+    zoomend: (e) => { saved.zoom = e.target.getZoom() },
+  })
+  return null
+}
+
+// 中心點改變（使用我的位置、點地圖）時移動畫面；關鍵字模式則縮放到涵蓋全部結果
+function MapController({ center, fitTo }) {
+  const map = useMap()
+  useEffect(() => { map.panTo(center) }, [center, map])
+  useEffect(() => {
+    if (fitTo && fitTo.length > 0) map.fitBounds(fitTo, { padding: [40, 40], maxZoom: 17 })
+  }, [fitTo, map])
+  return null
+}
+
+export default function MapPage() {
+  const { categories, amenities } = useMeta()
+  const [center, setCenter] = useState(saved.center)
+  const [radius, setRadius] = useState(saved.radius)
+  const [categoryId, setCategoryId] = useState(saved.categoryId)
+  const [amenityIds, setAmenityIds] = useState(saved.amenityIds)
+  const [openNow, setOpenNow] = useState(saved.openNow)
+  const [minRating, setMinRating] = useState(saved.minRating)
+  const [keyword, setKeyword] = useState(saved.keyword)
+  const [activeQ, setActiveQ] = useState(saved.activeQ) // 已送出的關鍵字；非空時為關鍵字模式
+  const [results, setResults] = useState([])
+  const [fitTo, setFitTo] = useState(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [hoverId, setHoverId] = useState(null)
+  const seq = useRef(0)
+
+  Object.assign(saved, { center, radius, categoryId, amenityIds, openNow, minRating, keyword, activeQ })
+
+  useEffect(() => {
+    const mine = ++seq.current
+    const timer = setTimeout(async () => {
+      setLoading(true)
+      setError('')
+      const query = {
+        category_id: categoryId,
+        amenity_ids: amenityIds.length ? amenityIds.join(',') : '',
+        open_now: openNow ? 'true' : '',
+        min_rating: minRating,
+      }
+      if (activeQ) query.q = activeQ
+      else Object.assign(query, { lat: center[0].toFixed(6), lng: center[1].toFixed(6), radius })
+      try {
+        const list = await api.searchToilets(query)
+        if (mine !== seq.current) return
+        setResults(list)
+        setFitTo(activeQ ? list.map((t) => [Number(t.latitude), Number(t.longitude)]) : null)
+      } catch (e) {
+        if (mine !== seq.current) return
+        setResults([])
+        setError(e.detail)
+      } finally {
+        if (mine === seq.current) setLoading(false)
+      }
+    }, 250)
+    return () => clearTimeout(timer)
+  }, [center, radius, categoryId, amenityIds, openNow, minRating, activeQ])
+
+  const locate = () => {
+    if (!navigator.geolocation) return setError('此瀏覽器不支援定位')
+    navigator.geolocation.getCurrentPosition(
+      (pos) => { setActiveQ(''); setKeyword(''); setCenter([pos.coords.latitude, pos.coords.longitude]) },
+      () => setError('無法取得你的位置，請確認已允許定位'),
+    )
+  }
+  const pick = (c) => { if (!activeQ) setCenter(c) }
+  const toggleAmenity = (id) => setAmenityIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]))
+
+  return (
+    <div className="map-layout">
+      <aside className="sidebar">
+        <form className="row" onSubmit={(e) => { e.preventDefault(); setActiveQ(keyword.trim()) }}>
+          <input placeholder="關鍵字，例如 臺北車站" value={keyword} onChange={(e) => setKeyword(e.target.value)} />
+          <button type="submit" className="primary">搜尋</button>
+        </form>
+        {activeQ && (
+          <div className="banner info row between">
+            <span>關鍵字「{activeQ}」的結果</span>
+            <button className="link" onClick={() => { setActiveQ(''); setKeyword('') }}>回到附近搜尋</button>
+          </div>
+        )}
+
+        <div className="filters">
+          <div className="row wrap">
+            <button type="button" onClick={locate}>📍 使用我的位置</button>
+            <button type="button" onClick={() => { setActiveQ(''); setKeyword(''); setCenter(TAIPEI_MAIN) }}>臺北車站</button>
+            <label className="inline">半徑
+              <select value={radius} disabled={!!activeQ} onChange={(e) => setRadius(Number(e.target.value))}>
+                {RADII.map((r) => <option key={r} value={r}>{fmtDistance(r)}</option>)}
+              </select>
+            </label>
+          </div>
+          <div className="row wrap">
+            <label className="inline">類別
+              <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
+                <option value="">全部</option>
+                {categories.map((c) => <option key={c.category_id} value={c.category_id}>{c.category_name}</option>)}
+              </select>
+            </label>
+            <label className="inline">最低評分
+              <select value={minRating} onChange={(e) => setMinRating(e.target.value)}>
+                <option value="">不限</option>
+                {[3, 3.5, 4, 4.5].map((r) => <option key={r} value={r}>{r} 以上</option>)}
+              </select>
+            </label>
+            <label className="inline check">
+              <input type="checkbox" checked={openNow} onChange={(e) => setOpenNow(e.target.checked)} /> 目前開放
+            </label>
+          </div>
+          <div className="chips">
+            {amenities.map((a) => (
+              <button
+                type="button" key={a.amenity_id}
+                className={`chip ${amenityIds.includes(a.amenity_id) ? 'on' : ''}`}
+                onClick={() => toggleAmenity(a.amenity_id)}
+              >{a.amenity_name}</button>
+            ))}
+          </div>
+        </div>
+
+        <ErrorBox error={error} />
+        <div className="muted small">
+          {loading ? '搜尋中…' : `共 ${results.length} 間`}
+          {!activeQ && '　點地圖或拖曳地圖可更換搜尋中心'}
+        </div>
+        <div className="result-list">
+          {results.map((t) => <ToiletCard key={t.toilet_id} t={t} onHover={setHoverId} />)}
+          {!loading && results.length === 0 && !error && <div className="muted">這個範圍內沒有符合條件的廁所。</div>}
+        </div>
+      </aside>
+
+      <MapContainer center={saved.center} zoom={saved.zoom} className="main-map">
+        <TileLayer url={TILE_URL} attribution={TILE_ATTR} />
+        <MapEvents onPick={pick} />
+        <MapController center={center} fitTo={fitTo} />
+        {!activeQ && (
+          <>
+            <Circle center={center} radius={radius} pathOptions={{ color: '#1c7ed6', weight: 1, fillOpacity: 0.05 }} />
+            <CircleMarker center={center} radius={5} pathOptions={{ color: '#d6336c', fillOpacity: 1 }} />
+          </>
+        )}
+        {results.map((t) => (
+          <CircleMarker
+            key={t.toilet_id}
+            center={[Number(t.latitude), Number(t.longitude)]}
+            radius={hoverId === t.toilet_id ? 11 : 7}
+            pathOptions={{
+              color: hoverId === t.toilet_id ? '#d6336c' : STATUS_COLOR[t.operation_status] || '#1c7ed6',
+              fillOpacity: 0.75, weight: 2,
+            }}
+            bubblingMouseEvents={false}
+          >
+            <Popup>
+              <div className="popup">
+                <Link to={`/toilets/${t.toilet_id}`}><strong>{t.toilet_name}</strong></Link>
+                <div className="small">{t.address}</div>
+                <div className="small">
+                  <Stars value={t.avg_rating} /> {num(t.avg_rating) !== null && `${fmtRating(t.avg_rating)}（${t.review_count}）`}
+                </div>
+                <div className="small row wrap">
+                  <StatusBadge status={t.operation_status} />
+                  {t.official_grade && <span className="badge grade">{t.official_grade}</span>}
+                  {t.distance_m != null && <span>{fmtDistance(t.distance_m)}</span>}
+                </div>
+              </div>
+            </Popup>
+          </CircleMarker>
+        ))}
+      </MapContainer>
+    </div>
+  )
+}
