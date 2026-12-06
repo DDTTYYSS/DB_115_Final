@@ -1,0 +1,171 @@
+import { useState } from 'react'
+import { Link } from 'react-router-dom'
+import { api } from '../api'
+import { useAuth, useMeta } from '../context'
+import {
+  OPERATION_LABEL, REVISION_STATUS_LABEL, REVISION_TYPE_LABEL,
+  fieldLabel, fieldValue, fmtDistance, fmtRating, fmtTime, num,
+} from '../util'
+
+export function ErrorBox({ error }) {
+  if (!error) return null
+  return <div className="banner error">{typeof error === 'string' ? error : error.detail || error.message}</div>
+}
+
+export function Stars({ value }) {
+  const n = num(value)
+  if (n === null) return <span className="muted">尚無評分</span>
+  const full = Math.round(n)
+  return (
+    <span className="stars" title={n.toFixed(2)}>
+      {'★'.repeat(full)}
+      <span className="stars-off">{'★'.repeat(5 - full)}</span>
+    </span>
+  )
+}
+
+export function StarInput({ value, onChange }) {
+  return (
+    <span className="star-input">
+      {[1, 2, 3, 4, 5].map((n) => (
+        <button type="button" key={n} className={n <= value ? 'on' : ''} onClick={() => onChange(n)} aria-label={`${n} 星`}>
+          ★
+        </button>
+      ))}
+    </span>
+  )
+}
+
+export function StatusBadge({ status }) {
+  return <span className={`badge op-${status}`}>{OPERATION_LABEL[status] || status}</span>
+}
+
+export function Modal({ title, onClose, children }) {
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <strong>{title}</strong>
+          <button className="link" onClick={onClose}>✕</button>
+        </div>
+        {children}
+      </div>
+    </div>
+  )
+}
+
+// 檢舉：toilet / review / photo / reply / announcement
+export function ReportButton({ targetType, targetId, label = '檢舉', onHidden }) {
+  const { account } = useAuth()
+  const { report_threshold } = useMeta()
+  const [open, setOpen] = useState(false)
+  const [reason, setReason] = useState('')
+  const [error, setError] = useState('')
+  const [done, setDone] = useState(null)
+  const [busy, setBusy] = useState(false)
+  if (!account) return null
+
+  const submit = async (e) => {
+    e.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      const r = await api.report({ target_type: targetType, target_id: targetId, reason })
+      setDone(r)
+      if (r.target_hidden && onHidden) onHidden()
+    } catch (err) {
+      setError(err.status === 409 ? err.detail || '你已經檢舉過這個項目' : err.detail)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const close = () => { setOpen(false); setDone(null); setReason(''); setError('') }
+
+  return (
+    <>
+      <button type="button" className="link danger" onClick={() => setOpen(true)}>{label}</button>
+      {open && (
+        <Modal title="檢舉內容" onClose={close}>
+          {done ? (
+            <div>
+              <p>
+                已收到檢舉（目前累積 {done.report_count} 筆）。
+                {done.target_hidden ? '此內容已達檢舉門檻，系統已自動隱藏。' : `累積達 ${report_threshold} 筆時系統會自動隱藏。`}
+              </p>
+              <button onClick={close}>關閉</button>
+            </div>
+          ) : (
+            <form onSubmit={submit}>
+              <label>檢舉理由
+                <textarea required rows={4} value={reason} onChange={(e) => setReason(e.target.value)} />
+              </label>
+              <ErrorBox error={error} />
+              <div className="row">
+                <button type="submit" className="primary" disabled={busy}>送出檢舉</button>
+                <button type="button" onClick={close}>取消</button>
+              </div>
+            </form>
+          )}
+        </Modal>
+      )}
+    </>
+  )
+}
+
+// ToiletSummary 的列表項目
+export function ToiletCard({ t, extra, onHover }) {
+  return (
+    <div className="card toilet-card" onMouseEnter={() => onHover?.(t.toilet_id)} onMouseLeave={() => onHover?.(null)}>
+      <div className="row between">
+        <Link to={`/toilets/${t.toilet_id}`} className="title">{t.toilet_name}</Link>
+        {t.distance_m !== undefined && t.distance_m !== null && <span className="muted">{fmtDistance(t.distance_m)}</span>}
+      </div>
+      <div className="muted small">{t.address}</div>
+      <div className="row wrap small">
+        <span><Stars value={t.avg_rating} /> {num(t.avg_rating) !== null && `${fmtRating(t.avg_rating)}（${t.review_count}）`}</span>
+        {t.category_name && <span className="badge">{t.category_name}</span>}
+        {t.official_grade && <span className="badge grade">{t.official_grade}</span>}
+        <StatusBadge status={t.operation_status} />
+        {t.is_claimed === false && <span className="badge warn">未認領</span>}
+      </div>
+      {extra}
+    </div>
+  )
+}
+
+// 一筆修改紀錄與各欄位新舊值
+export function RevisionCard({ r, showToilet, children }) {
+  const meta = useMeta()
+  return (
+    <div className="card">
+      <div className="row between wrap">
+        <div>
+          {showToilet && <><Link to={`/toilets/${r.toilet_id}`} className="title">{r.toilet_name}</Link>{' '}</>}
+          <span className="badge">{REVISION_TYPE_LABEL[r.revision_type] || r.revision_type}</span>{' '}
+          <span className={`badge rev-${r.revision_status}`}>{REVISION_STATUS_LABEL[r.revision_status] || r.revision_status}</span>
+        </div>
+        <span className="muted small">#{r.revision_id}・{r.submitter_name}・{fmtTime(r.submitted_at)}</span>
+      </div>
+      <table className="diff">
+        <thead><tr><th>欄位</th><th>原本</th><th>改為</th></tr></thead>
+        <tbody>
+          {(r.items || []).map((it) => (
+            <tr key={it.item_no}>
+              <td>{fieldLabel(it.field_name, meta)}</td>
+              <td className="old">{fieldValue(it.field_name, it.old_value, meta)}</td>
+              <td className="new">{fieldValue(it.field_name, it.new_value, meta)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {(r.reviewed_at || r.decision_note) && (
+        <div className="small muted">
+          {r.reviewer_name && `處理人：${r.reviewer_name}　`}
+          {r.reviewed_at && `處理時間：${fmtTime(r.reviewed_at)}　`}
+          {r.decision_note && `說明：${r.decision_note}`}
+        </div>
+      )}
+      {children}
+    </div>
+  )
+}
