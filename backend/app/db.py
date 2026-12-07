@@ -15,6 +15,8 @@ pool = ConnectionPool(
     min_size=2,
     max_size=10,
     kwargs={"row_factory": dict_row},
+    # 取出連線前先確認它還活著；資料庫重啟後不會把斷掉的連線交給請求
+    check=ConnectionPool.check_connection,
     open=False,
 )
 
