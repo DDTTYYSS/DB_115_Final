@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../../api'
+import { useAutoRefresh } from '../../hooks'
 import { useAuth } from '../../context'
 import { ErrorBox, StatusBadge } from '../../components/common'
 import { fmtRating } from '../../util'
@@ -15,6 +16,7 @@ export default function ManagerToilets() {
   const [offset, setOffset] = useState(0)
   const [list, setList] = useState(null)
   const [error, setError] = useState('')
+  const [actionError, setActionError] = useState('')
 
   const load = useCallback(async () => {
     setError('')
@@ -23,33 +25,37 @@ export default function ManagerToilets() {
     } catch (e) { setError(e.detail) }
   }, [unitId, q, offset])
   useEffect(() => { load() }, [load])
+  useAutoRefresh(load)
 
   const release = async (t) => {
     if (!window.confirm(`確定要解除對「${t.toilet_name}」的管理嗎？`)) return
+    setActionError('')
     try {
       await api.release(t.toilet_id)
       load()
-    } catch (e) { setError(e.detail) }
+    } catch (e) { setActionError(e.detail) }
   }
 
   return (
     <div className="page">
       <h2>轄下廁所</h2>
       <div className="banner info small">要認領新的廁所：在地圖上找到尚未認領的廁所，進入頁面後按「認領」。</div>
-      <form className="row wrap" onSubmit={(e) => { e.preventDefault(); setOffset(0); setQ(keyword.trim()) }}>
+      <form className="row wrap panel" onSubmit={(e) => { e.preventDefault(); setOffset(0); setQ(keyword.trim()) }}>
         <label className="inline">管理單位
           <select value={unitId} onChange={(e) => { setOffset(0); setUnitId(e.target.value) }}>
             <option value="">全部</option>
             {account.units.map((u) => <option key={u.unit_id} value={u.unit_id}>{u.unit_name}</option>)}
           </select>
         </label>
-        <input placeholder="名稱或地址關鍵字" value={keyword} onChange={(e) => setKeyword(e.target.value)} />
-        <button type="submit">篩選</button>
+        <input className="grow" placeholder="名稱或地址關鍵字" value={keyword} onChange={(e) => setKeyword(e.target.value)} />
+        <button type="submit" className="primary">篩選</button>
       </form>
       <ErrorBox error={error} />
-      {!list && !error && '載入中…'}
+      <ErrorBox error={actionError} />
+      {!list && !error && <div className="empty">載入中…</div>}
       {list && (
         <>
+          <div className="table-scroll">
           <table className="data">
             <thead>
               <tr><th>名稱</th><th>管理單位</th><th>使用狀態</th><th>平均評分</th><th>評論數</th><th>待審建議</th><th></th></tr>
@@ -73,9 +79,10 @@ export default function ManagerToilets() {
               {list.length === 0 && <tr><td colSpan={7} className="muted">沒有符合條件的廁所。</td></tr>}
             </tbody>
           </table>
+          </div>
           <div className="row">
             <button disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - LIMIT))}>上一頁</button>
-            <span className="muted small">第 {offset + 1}–{offset + list.length} 筆</span>
+            {list.length > 0 && <span className="muted small">第 {offset + 1}–{offset + list.length} 筆</span>}
             <button disabled={list.length < LIMIT} onClick={() => setOffset(offset + LIMIT)}>下一頁</button>
           </div>
         </>

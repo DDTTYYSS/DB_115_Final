@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../../api'
+import { useAutoRefresh } from '../../hooks'
 import { ErrorBox, RevisionCard } from '../../components/common'
 import { REVISION_STATUS_LABEL } from '../../util'
 
@@ -43,6 +44,7 @@ export default function ManagerRevisions() {
     } catch (e) { setError(e.detail) }
   }, [status])
   useEffect(() => { setList(null); load() }, [load])
+  useAutoRefresh(load)
 
   const done = (ok, conflict) => {
     setNotice(ok || '')
@@ -52,19 +54,18 @@ export default function ManagerRevisions() {
 
   return (
     <div className="page">
-      <div className="row between wrap">
+      <div className="row between wrap page-head">
         <h2>編輯建議審核</h2>
         <div className="tabs">
           {Object.entries(REVISION_STATUS_LABEL).map(([k, v]) => (
             <button key={k} className={status === k ? 'on' : ''} onClick={() => { setNotice(''); setError(''); setStatus(k) }}>{v}</button>
           ))}
-          <button onClick={load}>重新整理</button>
         </div>
       </div>
       <ErrorBox error={error} />
       {notice && <div className="banner success">{notice}</div>}
       {!list && !error && '載入中…'}
-      {list && list.length === 0 && <div className="muted">沒有{REVISION_STATUS_LABEL[status]}的紀錄。</div>}
+      {list && list.length === 0 && <div className="empty">沒有{REVISION_STATUS_LABEL[status]}的紀錄。</div>}
       {(list || []).map((r) => (
         <RevisionCard key={r.revision_id} r={r} showToilet>
           {r.revision_status === 'Pending' && <Decision r={r} onDone={done} />}

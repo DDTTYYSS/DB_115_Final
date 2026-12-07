@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { api } from '../api'
+import { useAutoRefresh } from '../hooks'
 import { useAuth } from '../context'
 import { ErrorBox, RevisionCard } from '../components/common'
 
@@ -14,12 +15,13 @@ export default function Revisions() {
 
   const load = useCallback(async () => {
     try {
-      const [t, revs] = await Promise.all([api.toilet(id), api.revisions(id)])
+      const [t, revs] = await Promise.all([api.toilet(id, { track: false }), api.revisions(id)])
       setToilet(t)
       setList(revs)
     } catch (e) { setError(e.detail) }
   }, [id])
   useEffect(() => { load() }, [load, account?.account_id])
+  useAutoRefresh(load)
 
   if (!list) return <div className="page"><ErrorBox error={error} />{!error && '載入中…'}</div>
 
@@ -51,7 +53,7 @@ export default function Revisions() {
       <div className="muted small">目前版本：{toilet.version}</div>
       <ErrorBox error={error} />
       {notice && <div className="banner success">{notice}</div>}
-      {list.length === 0 && <div className="muted">這間廁所還沒有任何修改紀錄。</div>}
+      {list.length === 0 && <div className="empty">這間廁所還沒有任何修改紀錄。</div>}
       {list.map((r) => (
         <RevisionCard key={r.revision_id} r={r}>
           {canRevert && r.revision_status === 'Applied' && (
