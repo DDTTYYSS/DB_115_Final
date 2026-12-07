@@ -8,3 +8,8 @@ backend/uploads/*
 !backend/uploads/.gitkeep
 !backend/uploads/seed/
 .DS_Store
+# LaTeX 編譯產物
+report/*.aux
+report/*.log
+report/*.out
+report/*.toc

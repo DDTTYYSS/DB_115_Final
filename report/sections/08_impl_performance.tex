@@ -1,0 +1,80 @@
+\subsection{效能分析與索引}
+\label{sec:performance}
+
+\textbf{實驗方法。}腳本為 \code{db/index_experiment.sql}：在 transaction 中 \code{DROP INDEX}，以 \code{EXPLAIN ANALYZE} 執行查詢後 \code{ROLLBACK}，因此可以反覆比較「有索引」與「沒有索引」而不必真的移除索引。環境為 PostgreSQL 16（Docker），關閉平行查詢使差異只來自索引與寫法；每個情況執行兩次，表中列出兩次的範圍；次數不多，數字應視為量級而非精確值。E2 只與廁所數有關，兩欄的差異是量測誤差。E4 是 Manager「統計」頁面所用的查詢：找出某管理單位轄下的廁所，再彙總這些廁所的評論。為了觀察資料量的影響，除了系統實際使用的資料（評論 120 萬筆），另以相同的生成程式放大三倍，建立評論 360 萬筆的資料庫重做一次；兩者的廁所數相同（4.9 萬間）。
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{@{}llrr@{}}
+\toprule
+查詢 & 情況 & 評論 120 萬筆 & 評論 360 萬筆 \\
+\midrule
+E1　附近搜尋（F1） & a. 全部索引 & 7--10 ms & 13--24 ms \\
+　臺北車站周邊 1 公里 & b. 沒有 covering index，改用一般索引 & 52--91 ms & 197--498 ms \\
+ & c. \code{review} 沒有 \code{toilet_id} 開頭的索引 & 42--50 s & 115--165 s \\
+ & d. 沒有 \code{idx_toilet_geo} & 24--35 ms & 31--43 ms \\
+\midrule
+E2　關鍵字搜尋 & a.「臺北車站」，有 trigram index & 0.2 ms & 0.5--0.7 ms \\
+ & b.「臺北車站」，沒有 trigram index & 45--63 ms & 39--42 ms \\
+ & c.「捷運」（兩個字） & 52--125 ms & 36--40 ms \\
+\midrule
+E3　近期評價下滑（A3） & a. 每間廁所四個相關子查詢 & 2.0--3.6 s & 15.0--15.4 s \\
+ & b. \code{GROUP BY} 搭配 \code{FILTER} & 0.87--0.99 s & 2.2--3.2 s \\
+\midrule
+E4　Manager 統計 & a. 全部索引 & 22--62 ms & 150--281 ms \\
+　轄下 368 間廁所 & b. 沒有 \code{idx_management_unit} 與評論的索引 & 179--181 ms & 501--505 ms \\
+\bottomrule
+\end{tabular}
+\caption{各查詢在不同索引與寫法下的執行時間}
+\label{tab:performance}
+\end{table}
+
+\textbf{彙總整張評論表的查詢：比較兩種寫法（E3）。}
+五個分析查詢在預設設定（允許平行查詢）下各需 0.03 至 0.8 秒，其中四個必須讀取整張評論表。以 A3 為例：A3 需要每間廁所「近 90 天」與「更早之前」的評論數與平均評分。直覺的寫法是對每間廁所各寫四個相關子查詢：
+\begin{sql}
+SELECT t.toilet_id,
+       (SELECT count(*)    FROM review r WHERE r.toilet_id = t.toilet_id AND r.review_status = 'Active'
+                                           AND r.created_at >= now() - interval '90 days') AS recent_count,
+       (SELECT avg(rating) FROM review r WHERE ... ) AS recent_avg,   -- 另外兩個子查詢類似
+       ...
+FROM toilet t;
+\end{sql}
+執行計畫顯示這個寫法對 4.9 萬間廁所各做數次索引查詢，並回到資料表讀取評論，累計十萬次以上的隨機存取。改寫為第~\ref{sec:functions} 節 A3 的寫法後，評論表只循序掃描一次，四個彙總以 \code{FILTER} 同時算出，在 120 萬筆時快約 3 倍。資料放大三倍後，寫法 a 的時間增加為約 5 倍，寫法 b 增加為約 3 倍（與資料量成正比），兩者的差距擴大到 5 至 7 倍。我們推測原因是評論表超過資料庫的快取大小（\code{shared_buffers} 為預設的 128 MB）後，隨機存取的成本上升得比循序掃描快。這類需要彙總整張表的查詢無法靠索引加速，要靠改寫 SQL。
+
+\textbf{評論的 covering index（E1、E4）。}
+系統不儲存平均評分（第~\ref{sec:normalization} 節），每次列出廁所都要彙總其評論，因此這是影響最大的索引：
+\begin{sql}
+CREATE INDEX idx_review_toilet_rating ON review (toilet_id) INCLUDE (rating)
+    WHERE review_status = 'Active';
+\end{sql}
+它是 partial index（只包含有效的評論，查詢條件與索引條件一致），並以 \code{INCLUDE} 帶上 \code{rating}，所以計算平均時只讀索引、幾乎不必讀資料表。以下是臺北車站周邊一次搜尋（739 間候選廁所）的執行計畫中彙總評論的部分：
+\begin{sql}
+-- 有 covering index：7.4 ms，共讀取 2,477 個 block
+Aggregate (loops=739)
+  -> Index Only Scan using idx_review_toilet_rating on review r (rows=28 loops=739)
+       Heap Fetches: 6
+-- 沒有 covering index：84 ms，共讀取 23,484 個 block
+Aggregate (loops=739)
+  -> Bitmap Heap Scan on review r (rows=28 loops=739)
+       Heap Blocks: exact=20788
+       -> Bitmap Index Scan on idx_review_toilet_created
+\end{sql}
+後者每間廁所平均要回資料表讀取 28 個分散的 block，前者只讀索引。沒有任何索引時，每間廁所都要循序掃描整張評論表，一次搜尋需要 42 秒以上；一般的索引 \code{(toilet_id, created_at)} 可降到 52--91 毫秒；covering index 再降到 7--10 毫秒。資料放大三倍後，一般索引的時間增加為 3 到 5 倍，covering index 只增加為約 2 倍，兩者的差距由 5 至 10 倍擴大到 15 至 20 倍。
+
+\textbf{其他索引。}
+\begin{sql}
+CREATE INDEX idx_toilet_geo ON toilet (latitude, longitude);
+CREATE INDEX idx_toilet_name_trgm    ON toilet USING gin (toilet_name gin_trgm_ops);
+CREATE INDEX idx_toilet_address_trgm ON toilet USING gin (address gin_trgm_ops);
+CREATE INDEX idx_management_unit ON toilet_management (unit_id) WHERE management_status = 'Active';
+\end{sql}
+\begin{itemize}
+\item \code{idx_toilet_geo} 用於 bounding box 篩選。廁所只有 4.9 萬間，循序掃描也只需二十餘毫秒，效果約 3 倍（E1-d）。
+\item 關鍵字搜尋是前後都有萬用字元的 \code{ILIKE}，B-tree 無法使用，因此以 \code{pg_trgm} 的 GIN index 處理，三個字以上的關鍵字快約 250 倍（E2）。\textbf{限制}：trigram 至少需要三個字元，「捷運」「公園」這類兩個字的中文關鍵字用不到索引，仍是循序掃描；目前的資料量下約 50--100 毫秒，尚可接受。
+\item \code{idx_management_unit} 讓 Manager 的統計能直接找到轄下的廁所，再以評論的索引彙總（E4），120 萬筆時快約 3 到 8 倍，360 萬筆時約 2 到 3 倍。
+\item 索引也有代價：每新增一則評論要同時維護 \code{review} 上的數個索引。本系統讀取遠多於寫入，而且評論是使用者手動送出的低頻寫入，因此接受這個成本。
+\end{itemize}
+
+\textbf{實作時發現的問題。}
+(1) 批次匯入後必須執行 \code{VACUUM ANALYZE}。匯入後 visibility map 尚未建立，Index-Only Scan 仍須回到資料表確認每一列是否可見，E1-a 需要 198 毫秒，執行後降為 8 毫秒；GIN index 新增的資料也會先放在 pending list，查詢時要另外掃描，planner 甚至因此改選循序掃描。生成程式的最後一步與 README 的還原步驟都已加入這個指令。
+(2) 資料放大到 360 萬筆時，\code{VACUUM} 因 Docker 容器預設的 shared memory（64 MB）不足而失敗，未完成 \code{VACUUM} 時 E1-a 的執行時間是完成後的數十倍；在 \code{docker-compose.yml} 設定 \code{shm_size} 後恢復正常。

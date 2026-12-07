@@ -1,0 +1,69 @@
+% 資料庫管理（115-1）期末專案書面報告 — Group 2
+% 編譯：xelatex main.tex（執行兩次以更新交互參照）。Overleaf 請將 Compiler 設為 XeLaTeX。
+\documentclass[10pt,a4paper]{article}
+\usepackage[top=1.8cm,bottom=1.9cm,left=1.9cm,right=1.9cm]{geometry}
+
+% ---------- 字型：有 Noto CJK（Overleaf、Linux）就用，否則用 macOS 內建字型 ----------
+\usepackage{fontspec}
+\usepackage{xeCJK}
+\IfFontExistsTF{Noto Serif CJK TC}{
+  \setCJKmainfont{Noto Serif CJK TC}
+  \setCJKsansfont{Noto Sans CJK TC}
+  \setCJKmonofont{Noto Sans CJK TC}
+}{
+  \setCJKmainfont[BoldFont={Songti TC Bold}]{Songti TC}
+  \setCJKsansfont{PingFang TC}
+  \setCJKmonofont{PingFang TC}
+}
+
+\usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,shapes.geometric,shapes.misc,backgrounds}
+\usepackage{booktabs,longtable,array,tabularx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{fancyvrb}
+\usepackage{caption}
+\usepackage[colorlinks=true,linkcolor=black,urlcolor=blue!60!black]{hyperref}
+
+% ---------- 版面 ----------
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.45em}
+\linespread{1.08}
+\setlength{\emergencystretch}{3em}   % 讓含長英文識別字的段落可以拉寬字距換行，不要凸出版心
+\setlist{nosep,leftmargin=1.6em,itemsep=0.15em,topsep=0.2em}
+\captionsetup{font=small,skip=4pt}
+\renewcommand{\arraystretch}{1.12}
+\setlength{\LTpre}{0.4em}
+\setlength{\LTpost}{0.4em}
+
+% ---------- 巨集 ----------
+% 程式碼、資料表與欄位名稱：\code{toilet_management}（底線不必跳脫）
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+% 尚未完成、需要組員補上的內容
+\newcommand{\todo}[1]{\textcolor{red}{【待補：#1】}}
+% 圖片：檔案存在就放圖，否則顯示同樣高度的紅色占位框（方便估頁數）
+\newcommand{\figureorbox}[3]{%
+  \IfFileExists{#1}{\includegraphics[width=\linewidth,height=#2,keepaspectratio]{#1}}%
+  {\fbox{\parbox[c][#2][c]{0.96\linewidth}{\centering\todo{#3}}}}}
+% SQL / 程式碼區塊
+\DefineVerbatimEnvironment{sql}{Verbatim}{fontsize=\footnotesize,frame=leftline,
+  framesep=6pt,rulecolor=\color{black!35},xleftmargin=6pt,baselinestretch=0.92}
+
+\renewcommand{\figurename}{圖}
+\renewcommand{\tablename}{表}
+\begin{document}
+
+\input{sections/00_cover}
+\input{sections/01_analysis}
+\input{sections/02_design_er_schema}
+\input{sections/03_design_dictionary}
+\input{sections/04_design_normalization}
+\input{sections/05_design_frontend_arch_nosql}
+\input{sections/06_impl_data}
+\input{sections/07_impl_functions}
+\input{sections/08_impl_performance}
+\input{sections/09_impl_concurrency}
+\input{sections/10_division_reflection}
+
+\end{document}

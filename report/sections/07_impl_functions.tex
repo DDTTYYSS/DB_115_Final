@@ -1,0 +1,190 @@
+\subsection{重要功能與對應的 SQL}
+\label{sec:functions}
+
+以下列出十二個功能：F1 至 F5 是使用者與 Manager 最常用的操作，A1 至 A5 與 N1、N2 是資料分析師會執行的分析。後端直接執行 SQL，下列指令與實際執行的內容邏輯相同，為了版面略去型別轉換與部分輸出欄位，\code{:name} 為參數。完整的分析查詢在 \code{db/analytics.sql} 與 \code{db/analytics_mongo.js}。分析結果是以資料庫中現有的資料（評論等行為資料為生成）執行所得，用來說明查詢能回答什麼問題。
+
+\subsubsection*{F1　搜尋附近的廁所（User）}
+\begin{sql}
+WITH cand AS (
+  SELECT t.*, 2 * 6371000 * asin(sqrt(
+           power(sin(radians(t.latitude - :lat) / 2), 2) + cos(radians(:lat))
+           * cos(radians(t.latitude)) * power(sin(radians(t.longitude - :lng) / 2), 2))) AS dist
+  FROM toilet t
+  WHERE t.latitude  BETWEEN :lat_min AND :lat_max     -- bounding box，使用 idx_toilet_geo
+    AND t.longitude BETWEEN :lng_min AND :lng_max
+    AND t.visibility_status = 'Public'
+    AND t.operation_status = 'Open' AND EXISTS (      -- 篩選條件「目前開放」
+        SELECT 1 FROM opening_hours oh
+        WHERE oh.toilet_id = t.toilet_id
+          AND oh.weekday = EXTRACT(DOW FROM now() AT TIME ZONE 'Asia/Taipei')::int
+          AND (now() AT TIME ZONE 'Asia/Taipei')::time BETWEEN oh.open_time AND oh.close_time)
+    AND (SELECT count(*) FROM toilet_amenity ta      -- 篩選條件「設施須全部具備」
+         WHERE ta.toilet_id = t.toilet_id AND ta.amenity_id = ANY(:amenity_ids)
+           AND ta.availability_status = 'Available') = :amenity_count
+)
+SELECT t.toilet_id, t.toilet_name, t.address, c.category_name, t.official_grade,
+       rs.avg_rating, rs.review_count, round(t.dist) AS distance_m
+FROM cand t
+JOIN toilet_category c ON c.category_id = t.category_id
+LEFT JOIN LATERAL (
+  SELECT round(avg(r.rating), 2) AS avg_rating, count(*) AS review_count
+  FROM review r WHERE r.toilet_id = t.toilet_id AND r.review_status = 'Active'
+) rs ON TRUE
+WHERE t.dist <= :radius AND rs.avg_rating >= :min_rating
+ORDER BY t.dist LIMIT :limit;
+\end{sql}
+先以經緯度的範圍篩出候選（可使用索引），再計算與中心點的精確距離並過濾半徑；每間廁所的平均評分由有效的評論即時計算。目前開放、設施、最低評分三個條件（以及未列出的場所類別）只在使用者指定時才加入。查詢結束後，後端把這次搜尋的位置、條件與結果數寫入 MongoDB。
+
+\subsubsection*{F2　發表或修改評論（User）}
+\begin{sql}
+INSERT INTO review (toilet_id, account_id, rating, content)
+VALUES (:toilet_id, :account_id, :rating, :content)
+ON CONFLICT (toilet_id, account_id) DO UPDATE
+SET rating = EXCLUDED.rating, content = EXCLUDED.content, updated_at = now(),
+    review_status = CASE WHEN review.review_status = 'Deleted' THEN 'Active'
+                         ELSE review.review_status END
+RETURNING review_id;
+\end{sql}
+每位使用者對同一間廁所只有一則評論。第一次評論時新增一筆；之後再送出則更新同一筆，曾經刪除的評論會恢復為有效。因為是單一敘述，同一位使用者從兩個視窗同時送出也不會產生兩筆。
+
+\subsubsection*{F3　認領廁所（Manager）}
+\begin{sql}
+UPDATE toilet SET version = version + 1 WHERE toilet_id = :toilet_id;
+INSERT INTO toilet_management (toilet_id, unit_id, claimed_by)
+VALUES (:toilet_id, :unit_id, :account_id)
+RETURNING management_id;
+\end{sql}
+在同一個 transaction 中讓廁所的版本號加 1（原因見第~\ref{sec:concurrency} 節），並新增一筆 Active 的管理關係。後端不先查詢廁所是否已被認領，而是直接新增：若該廁所已有 Active 的管理關係，partial unique index 會讓這個敘述失敗，後端回傳「這間廁所已經被認領」。
+
+\subsubsection*{F4　核准編輯建議（Manager）}
+\begin{sql}
+BEGIN;
+SELECT v.* FROM toilet_revision v WHERE v.revision_id = :rid FOR UPDATE;   -- 須仍為 Pending
+SELECT * FROM toilet WHERE toilet_id = :toilet_id FOR UPDATE;
+UPDATE toilet_revision_item SET old_value = :current_value                -- 每個項目各一次
+WHERE revision_id = :rid AND item_no = :item_no;
+UPDATE toilet SET floor_description = :new_value,                         -- 依建議的欄位而定
+       version = version + 1, updated_at = now()
+WHERE toilet_id = :toilet_id;
+UPDATE toilet_revision
+SET revision_status = 'Applied', reviewed_by = :account_id, reviewed_at = now(),
+    decision_note = :note
+WHERE revision_id = :rid;
+COMMIT;
+\end{sql}
+在同一個 transaction 中鎖住建議與廁所、把各項目的舊值更新為核准當下的實際值（之後才能正確還原）、套用新值並讓版本號加 1、把建議標為已套用。設施與開放時間的項目則分別寫入 \code{toilet_amenity} 與 \code{opening_hours}。使用者直接編輯未認領的廁所時不使用 \code{FOR UPDATE}，而是在 \code{UPDATE toilet} 加上條件 \code{AND version = :version} 檢查版本（見第~\ref{sec:concurrency} 節），成功後在同一個 transaction 新增一筆已套用的修改紀錄。
+
+\subsubsection*{F5　檢舉並自動隱藏（User）}
+\begin{sql}
+BEGIN;
+SELECT review_id FROM review WHERE review_id = :id AND review_status = 'Active' FOR UPDATE;
+INSERT INTO report (reported_by, review_id, reason) VALUES (:account_id, :id, :reason);
+SELECT count(*) FROM report WHERE review_id = :id;
+-- 達到 3 筆時：
+UPDATE review SET review_status = 'Hidden' WHERE review_id = :id;
+UPDATE report SET report_status = 'Resolved' WHERE review_id = :id;
+COMMIT;
+\end{sql}
+以檢舉評論為例（檢舉其他對象時換成對應的資料表與欄位）。先鎖住被檢舉的評論，新增檢舉後計算累積筆數，達到門檻就隱藏該評論並把相關檢舉標為已結案。
+
+\subsubsection*{A1　各行政區的廁所供給與品質}
+\begin{sql}
+WITH toilet_stats AS (
+  SELECT t.toilet_id, t.district_id,
+         EXISTS (SELECT 1 FROM toilet_amenity ta JOIN amenity a USING (amenity_id)
+                 WHERE ta.toilet_id = t.toilet_id AND a.amenity_name = '無障礙設施'
+                   AND ta.availability_status = 'Available') AS accessible
+  FROM toilet t
+  WHERE t.visibility_status = 'Public' AND t.operation_status <> 'PermanentlyClosed'
+), district_rating AS (
+  SELECT t.district_id, avg(r.rating) AS avg_rating, count(*) AS review_count,
+         avg((r.rating <= 2)::int) AS low_rating_ratio
+  FROM review r JOIN toilet t USING (toilet_id)
+  WHERE r.review_status = 'Active' GROUP BY t.district_id
+)
+SELECT d.city_name, d.district_name, count(*) AS toilet_count,
+       round(avg(s.accessible::int), 3) AS accessible_ratio,
+       round(dr.avg_rating, 2) AS avg_rating, round(dr.low_rating_ratio, 3) AS low_rating_ratio,
+       rank() OVER (PARTITION BY d.city_name ORDER BY dr.avg_rating DESC NULLS LAST) AS rank_in_city
+FROM toilet_stats s JOIN district d USING (district_id)
+LEFT JOIN district_rating dr USING (district_id)
+GROUP BY d.district_id, d.city_name, d.district_name, dr.avg_rating, dr.low_rating_ratio
+ORDER BY accessible_ratio, avg_rating LIMIT 30;
+\end{sql}
+合併五張資料表，列出每個行政區的廁所數、具備無障礙設施的比例、平均評分、低評分比例，以及在所屬縣市內的評分排名。結果顯示屏東縣獅子鄉、霧臺鄉與苗栗縣獅潭鄉等地的十餘間公廁都沒有登記無障礙設施。這可以作為增設無障礙廁所與安排稽查的優先順序。
+
+\subsubsection*{A2　管理單位的表現}
+\begin{sql}
+SELECT u.unit_name, count(DISTINCT m.toilet_id) AS toilet_count, count(r.review_id) AS review_count,
+       round(avg(r.rating), 2) AS avg_rating, round(avg((r.rating <= 2)::int), 3) AS low_rating_ratio,
+       round(count(rp.reply_id) FILTER (WHERE r.rating <= 2)::numeric
+             / nullif(count(*) FILTER (WHERE r.rating <= 2), 0), 3) AS low_rating_reply_rate
+FROM managing_unit u
+JOIN toilet_management m ON m.unit_id = u.unit_id AND m.management_status = 'Active'
+JOIN review r ON r.toilet_id = m.toilet_id AND r.review_status = 'Active'
+LEFT JOIN review_reply rp ON rp.review_id = r.review_id AND rp.reply_status = 'Active'
+GROUP BY u.unit_id, u.unit_name
+HAVING count(r.review_id) >= 500
+ORDER BY low_rating_ratio DESC, low_rating_reply_rate LIMIT 30;
+\end{sql}
+對評論數達 500 則的管理單位，計算平均評分、低評分（2 星以下）比例，以及低評分評論中獲得回覆的比例。排在前面的是評價差而且沒有回覆的單位，其中也包含尚未在平臺上設立帳號、因而無法回覆的單位，兩者都是平臺主動聯繫的對象。
+
+\subsubsection*{A3　近期評價明顯下滑的廁所}
+\begin{sql}
+SELECT t.toilet_id, t.toilet_name, d.city_name, u.unit_name, s.recent_count,
+       round(s.recent_avg, 2) AS recent_avg, round(s.before_avg, 2) AS before_avg,
+       round(s.recent_avg - s.before_avg, 2) AS change
+FROM (SELECT toilet_id,
+             count(*)    FILTER (WHERE created_at >= now() - interval '90 days') AS recent_count,
+             avg(rating) FILTER (WHERE created_at >= now() - interval '90 days') AS recent_avg,
+             count(*)    FILTER (WHERE created_at <  now() - interval '90 days') AS before_count,
+             avg(rating) FILTER (WHERE created_at <  now() - interval '90 days') AS before_avg
+      FROM review WHERE review_status = 'Active' GROUP BY toilet_id) s
+JOIN toilet t USING (toilet_id) JOIN district d USING (district_id)
+LEFT JOIN toilet_management m ON m.toilet_id = t.toilet_id AND m.management_status = 'Active'
+LEFT JOIN managing_unit u ON u.unit_id = m.unit_id
+WHERE s.recent_count >= 10 AND s.before_count >= 30 AND s.recent_avg - s.before_avg <= -0.8
+ORDER BY change LIMIT 30;
+\end{sql}
+比較每間廁所近 90 天與更早之前的平均評分，找出樣本數足夠且平均下降 0.8 星以上的廁所。例如結果的第一筆（以 12 月 6 日的資料執行），近期 17 則評論平均 1.88 星，先前 32 則平均 3.56 星。這能及早發現清潔或設備出問題的地點。此查詢需要掃描整張評論表，是效能分析的對象（第~\ref{sec:performance} 節）。
+
+\subsubsection*{A4　編輯建議的處理效率}
+\begin{sql}
+SELECT u.unit_name, count(*) AS suggestions,
+       count(*) FILTER (WHERE v.revision_status = 'Pending') AS pending,
+       round(count(*) FILTER (WHERE v.revision_status = 'Applied')::numeric
+             / nullif(count(*) FILTER (WHERE v.revision_status <> 'Pending'), 0), 3) AS approval_rate,
+       round((percentile_cont(0.5) WITHIN GROUP (
+                ORDER BY extract(epoch FROM v.reviewed_at - v.submitted_at) / 3600)
+              FILTER (WHERE v.reviewed_at IS NOT NULL))::numeric, 1) AS median_hours
+FROM toilet_revision v
+JOIN toilet_management m ON m.toilet_id = v.toilet_id AND m.management_status = 'Active'
+JOIN managing_unit u ON u.unit_id = m.unit_id
+WHERE v.revision_type = 'UserSuggestion'
+GROUP BY u.unit_id, u.unit_name HAVING count(*) >= 30
+ORDER BY median_hours DESC NULLS FIRST LIMIT 30;
+\end{sql}
+計算各管理單位收到的建議數、目前積壓件數、核准率與處理時間的中位數。處理時間最長的單位中位數超過 600 小時，且有十餘件積壓。這能評估「使用者回報、管理單位審核」的流程是否順暢。
+
+\subsubsection*{A5　各場所類別的檢舉情況}
+依場所類別統計每千則評論被檢舉的次數，以及最後被隱藏的評論數（\code{db/analytics.sql} 的 A5，以 \code{review} 連接 \code{toilet}、\code{toilet_category} 並 \code{LEFT JOIN report} 後依類別彙總）。各類別每千則評論約有 14 至 19 次檢舉，差異不大，表示目前「3 筆自動隱藏」的門檻不需要依場所類別調整。
+
+\subsubsection*{N1　缺廁所熱點（MongoDB）}
+\begin{sql}
+db.events.aggregate([
+  { $match: { type: "search", ts: { $gte: since }, lat: { $ne: null } } },
+  { $group: { _id: { lat: { $round: ["$lat", 2] }, lng: { $round: ["$lng", 2] } },
+              searches:     { $sum: 1 },
+              avg_results:  { $avg: "$result_count" },
+              zero_results: { $sum: { $cond: [{ $eq: ["$result_count", 0] }, 1, 0] } },
+              users:        { $addToSet: "$account_id" } } },
+  { $match: { searches: { $gte: 50 }, avg_results: { $lt: 2 } } },
+  { $project: { lat: "$_id.lat", lng: "$_id.lng", searches: 1, avg_results: 1,
+                zero_ratio: { $divide: ["$zero_results", "$searches"] },
+                distinct_users: { $size: "$users" } } },
+  { $sort: { searches: -1 } }, { $limit: 20 } ])
+\end{sql}
+把近 90 天的搜尋位置依經緯度四捨五入到小數第二位（約一公里的網格）分組，找出搜尋次數多、平均結果卻不到 2 間的區域。排在前面的幾個網格在 90 天內各有約 350 次搜尋、來自約兩百位不同的使用者，多數有八到九成的搜尋沒有任何結果。這些是有需求卻沒有供給的地點，可作為增設公廁或邀請店家開放廁所的依據。這項分析只能由行為資料得到：交易資料只記錄了已存在的廁所，看不出「哪裡沒有」。
+
+\subsubsection*{N2　篩選條件的使用次數與落空率（MongoDB）}
+把每筆搜尋紀錄的 \code{filters} 以 \code{\$objectToArray} 展開後依條件名稱分組，計算使用次數與結果為 0 的比例（\code{db/analytics_mongo.js} 的 N2）。使用設施篩選的搜尋有 44\% 找不到結果，高於「目前開放」的 23\%，表示設施資料不足是使用者找不到廁所的主因之一，也是平臺應優先補齊的資料。這個分析利用了 \code{filters} 結構不固定的特性，在關聯式資料庫中不容易表達。

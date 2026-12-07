@@ -142,4 +142,5 @@ db/         schema、資料匯入與生成、分析查詢、索引實驗、備�
 backend/    FastAPI 後端
 frontend/   React 前端
 docs/       API 規格、效能實驗結果、給報告用的 schema 修正清單
+report/     書面報告（XeLaTeX）；ER diagram 與 schema diagram 由 figures/gen_er.py、gen_schema.py 產生
 ```

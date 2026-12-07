@@ -1,0 +1,46 @@
+\section{系統實作}
+
+\subsection{資料建置}
+
+\textbf{真實資料。}廁所資料來自環境部環境管理署在政府資料開放平臺公開的「全國公廁建檔資料」，共 45,961 筆，每筆包含建檔編號、名稱、地址、經緯度、評鑑等級、場所類別、廁所類型（男廁、女廁、無障礙、親子、性別友善）、尿布臺數量與管理單位。我們以程式分頁下載後整理成以下資料表：
+
+\begin{itemize}
+  \item DISTRICT：由地址解析出縣市與鄉鎮市區，同一個行政區代碼取出現次數最多的解析結果，得到 22 個縣市、367 個行政區。
+  \item TOILET\_CATEGORY、MANAGING\_UNIT：取自場所類別與管理單位欄位。
+  \item TOILET、TOILET\_MANAGEMENT：官方資料以「一個地點的一種廁間」為一筆（例如同一個捷運站的男廁、女廁、無障礙廁所各一筆），我們沿用這個粒度，每筆對應一筆 TOILET，並與其管理單位建立管理關係。因此「男廁」「女廁」在本系統是設施，分析中的比例也是以筆為單位。有 24 筆資料的經緯度填反，匯入時對調。
+  \item TOILET\_AMENITY：由廁所類型與尿布臺數量推得。
+\end{itemize}
+
+\textbf{依規則產生的資料。}官方資料沒有開放時間，OPENING\_HOURS 依場所類別給定合理的時段，例如洽公場所為週一至週五的上班時間（部分有午休，拆成兩個時段）、交通場站與公園多為全天、圖書館週一休館。
+
+\textbf{生成的資料。}使用者的行為無從取得，由程式生成，並盡量符合真實的分佈：
+\begin{itemize}
+  \item 使用者有常住縣市，八成的評論與收藏落在該縣市；每人的活躍程度呈長尾分佈。
+  \item 廁所的人氣依場所類別加權（交通、觀光地區較高）並呈長尾分佈；評分圍繞「官方評鑑等級加上隨機差異」的潛在品質，另有約一成的廁所在最近四個月品質下滑或改善。
+  \item 另外生成 3,000 間使用者新增的店家廁所（便利商店、咖啡店等官方資料未涵蓋的地點），位置在既有廁所附近，其中約一成之後被管理單位認領。
+  \item 修改紀錄依時間順序套用，各筆的新舊值前後銜接，\code{version} 等於 1 加上已套用的修改次數（生成資料中的認領不另外增加版本號）。
+  \item 被隱藏的內容恰有 3 筆已結案的檢舉，未被隱藏的內容檢舉數都低於門檻。
+  \item MongoDB 的行為紀錄涵蓋最近 180 天，搜尋 15 萬筆、瀏覽 25 萬筆。搜尋紀錄的結果數由程式估計而非實際查詢；為了讓分析有可以觀察的現象，其中約 15\% 的搜尋刻意集中在 40 個周邊廁所稀少的地點。
+\end{itemize}
+生成程式使用固定的亂數種子，結果可以重現。
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{@{}lrl@{\hspace{1.5em}}lrl@{}}
+\toprule
+資料表 & 筆數 & 來源 & 資料表 & 筆數 & 來源 \\
+\midrule
+\code{review} & 1,200,000 & 生成 & \code{toilet_revision} & 37,290 & 生成 \\
+\code{opening_hours} & 324,725 & 規則 & \code{report} & 21,726 & 生成 \\
+\code{favorite} & 250,000 & 生成 & \code{managing_unit} & 9,556 & 官方 9,554、生成 2 \\
+\code{toilet_amenity} & 75,551 & 官方 54,783、生成 20,768 & \code{announcement} & 4,782 & 生成 \\
+\code{user_account} & 60,699 & 生成 & \code{unit_member} & 702 & 生成 \\
+\code{photo} & 60,000 & 生成 & \code{district} & 367 & 官方 \\
+\code{toilet_revision_item} & 55,501 & 生成 & \code{toilet_category} & 10 & 官方 \\
+\code{toilet} & 48,961 & 官方 45,961、生成 3,000 & \code{amenity} & 9 & 自訂 \\
+\code{toilet_management} & 46,261 & 官方 45,961、生成 300 & MongoDB \code{events} & 400,000 & 生成 \\
+\code{review_reply} & 41,000 & 生成 & & & \\
+\bottomrule
+\end{tabular}
+\caption{各資料表的筆數與來源}
+\end{table}

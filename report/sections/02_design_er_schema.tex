@@ -1,0 +1,42 @@
+\section{系統設計}
+
+\subsection{ER Diagram}
+
+
+\begin{figure}[p]
+  \centering
+  % 由 figures/gen_er.py 產生
+  \resizebox{!}{0.93\textheight}{\input{figures/er}}
+  \caption{公共廁所資訊共享平台的 ER Diagram。雙框為 weak entity，雙菱形為 identifying relationship；底線為 key，虛底線為 partial key；紅字為 cardinality}
+  \label{fig:er}
+\end{figure}
+
+圖~\ref{fig:er} 是本系統的 ER diagram。USER\_ACCOUNT 與 TOILET 和大多數 entity 都有關係，因此畫成長方框，讓大部分的連線不必交叉（只有 REPORT 連到各種檢舉對象的線會跨過 HAS\_PHOTO 與 HAS\_ANNOUNCEMENT）；圖中的 32 個 relationship 與 schema 的 32 個 foreign key 一一對應。主要的 entity 與 relationship 如下。
+
+\begin{itemize}
+  \item \textbf{USER\_ACCOUNT 與 MANAGING\_UNIT}：兩者是多對多關係，以 UNIT\_MEMBER 表示（帶有成員狀態與加入時間）。UNIT\_MEMBER 沒有自己的 key，由兩端的 entity 共同識別，因此畫成 weak entity；FAVORITE 與 TOILET\_AMENITY 也是同樣的情況。帳號透過有效的成員關係取得 Manager 權限。
+  \item \textbf{TOILET}：系統的核心 entity。每間廁所屬於一個 DISTRICT 與一個 TOILET\_CATEGORY，與 AMENITY 的多對多關係以 TOILET\_AMENITY 表示，帶有狀態、備註，並記錄最近更新的帳號（UPDATES）；另有多筆 OPENING\_HOURS（weak entity，partial key 為星期與時段編號）。新增廁所的帳號以 CREATES 表示。
+  \item \textbf{TOILET\_MANAGEMENT}：廁所與管理單位之間的管理關係，帶有開始與結束時間，因此可以查詢現在與過去的管理單位。
+  \item \textbf{REVIEW、REVIEW\_REPLY、PHOTO}：使用者對廁所的評論與照片。回覆與評論是一對一關係，另立 entity 是為了不把使用者的原文與管理單位的回覆混在同一筆資料中。
+  \item \textbf{TOILET\_REVISION 與 TOILET\_REVISION\_ITEM}：一筆修改紀錄與其中各欄位的新舊值（weak entity）。使用者的直接修改、待審核的編輯建議與 Manager 的修改共用這組結構，以類型與狀態區分。
+  \item \textbf{REPORT}：檢舉。一筆檢舉恰好指向廁所、評論、照片、回覆、公告其中之一，因此 REPORT 與這五個 entity 各有一個選擇性的 relationship（TARGETED\_TOILET 等五個）。
+  \item \textbf{FAVORITE、ANNOUNCEMENT}：收藏是帳號與廁所的多對多關係；公告屬於一間廁所，由一位 Manager 發布。
+\end{itemize}
+
+\textbf{Participation。}圖上沒有另外標示 total participation，在此說明：每間廁所必定屬於一個行政區與一個類別；評論、照片、公告、修改紀錄必定屬於一間廁所並有一位建立者。選擇性的有三處：廁所的新增者（官方匯入的廁所沒有新增者）、管理關係的認領者（官方資料預先建立的管理關係沒有認領者）、修改紀錄的審核者（只有編輯建議被處理後才有）。
+
+\textbf{相對於計畫書的修正。}依助教的回饋：(1) ER diagram 上的 entity 不再畫出 foreign key，改由 relationship 表達；(2) 原本連在一起的 HOLDS 與 HAS\_MEMBERSHIP 分開，分別連接 MANAGING\_UNIT 與 TOILET\_MANAGEMENT、USER\_ACCOUNT 與 UNIT\_MEMBER；(3) 修正 \code{started_at} 的拼字；(4) UNIT\_MEMBER 不再使用 surrogate key 與 \code{left_at}；(5) REPORT 可檢舉回覆與公告、TOILET 的 \code{version}，在三份文件中都補齊。此外移除了與「00:00–23:59 表示全天開放」的約定重複的 \code{is_24_hours}，並為 TOILET 加上記錄官方建檔編號的 \code{official_no}。
+
+\subsection{Relational Database Schema}
+
+\begin{figure}[h]
+  \centering
+  % 由 figures/gen_schema.py 產生
+  \resizebox{\linewidth}{!}{\input{figures/schema}}
+  \caption{Relational Database Schema Diagram}
+  \label{fig:schema}
+\end{figure}
+
+圖~\ref{fig:schema} 共 18 個 relation，主鍵加底線，foreign key 以箭頭指向被參考的主鍵；指向同一個 relation 的箭頭使用相同的顏色並共用一條幹線。標有 [UQ] 的欄位為 UNIQUE，TOILET 的欄位較多，分兩列顯示。五個 weak entity 中，UNIT\_MEMBER、TOILET\_AMENITY 與 FAVORITE 沒有 partial key，主鍵為兩個 owner 主鍵的組合；OPENING\_HOURS 與 TOILET\_REVISION\_ITEM 的主鍵則是 owner 的主鍵加上自己的 partial key。
+
+\textbf{Referential action。}所有 foreign key 都採預設的 \code{NO ACTION}，唯一的例外是 TOILET\_REVISION\_ITEM 對 TOILET\_REVISION 使用 \code{ON DELETE CASCADE}，因為修改項目離開所屬的修改事件後沒有獨立的意義。其餘資料不使用 cascade：系統以狀態欄位表示刪除，所以實際上不會刪除被參考的資料列，也就不會發生「使用者刪除帳號，他的評論與修改紀錄跟著消失」的情況。若日後因法規必須實際移除帳號，做法是把該帳號的內容改掛到系統專用的匿名帳號，再刪除帳號本身。

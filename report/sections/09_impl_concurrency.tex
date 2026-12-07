@@ -1,0 +1,56 @@
+\subsection{交易管理與併行控制}
+\label{sec:concurrency}
+
+本系統是多人共同編輯的平臺，同一筆資料被兩個人同時操作是預期中的情況。每個請求中所有寫入 PostgreSQL 的敘述都在同一個 transaction 中執行，發生任何錯誤即整筆 rollback（Manager 身分的確認在此之前以另一個唯讀的 transaction 完成；行為紀錄寫入 MongoDB，不在 transaction 內）；隔離等級使用 PostgreSQL 預設的 Read Committed，需要更強保證的地方另外加鎖或以 constraint 處理。以下是需要併行控制的六個情境。
+
+\textbf{(1) 兩個管理單位同時認領同一間廁所。}
+若先查詢「是否已被認領」再新增，兩個 transaction 可能都查到「尚未認領」而各自新增一筆。我們不做事前查詢，直接新增（F3），並以 partial unique index 讓資料庫保證結果：
+\begin{sql}
+CREATE UNIQUE INDEX uq_management_active ON toilet_management (toilet_id)
+    WHERE management_status = 'Active';
+\end{sql}
+後到的 transaction 會等先到者結束：先到者 commit，後到者得到 unique violation，後端回傳 409；先到者 rollback，後到者才會成功。
+
+\textbf{(2) 兩個人同時編輯同一間廁所（Lost Update）。}
+使用者打開編輯表單到送出，可能相隔數分鐘，這段時間不能一直持有資料庫的鎖，因此採用樂觀鎖。表單載入時取得 \code{version}，送出時帶回：
+\begin{sql}
+UPDATE toilet SET address = :new_value, version = version + 1, updated_at = now()
+WHERE toilet_id = :toilet_id AND version = :version
+RETURNING version;
+\end{sql}
+若這段時間已有其他人修改，\code{version} 已經不同，這個 \code{UPDATE} 影響 0 列，後端 rollback 並回傳 409，前端提示使用者重新載入。設施與開放時間雖然在別的資料表，但每次修改同樣讓 \code{toilet.version} 加 1，所以受同一個版本號保護。修改紀錄與正式資料的更新在同一個 transaction，不會出現只有其中一邊成功的情況。
+
+\textbf{(3) 認領與直接編輯同時發生。}
+廁所被認領後，一般使用者就不能再直接修改。但後端是先讀取「是否已被認領」再決定修改方式，若認領剛好在這之間 commit，直接修改仍會寫進已認領的廁所。因此認領與解除管理也在同一個 transaction 中讓 \code{toilet.version} 加 1：在認領之前載入表單、之後才送出的直接修改，會因版本號不符而得到 409；與認領同時進行的直接修改，則會等在廁所的列鎖上，認領 commit 後重新檢查版本號而失敗。直接修改在更新廁所之後（此時已持有列鎖）還會再確認一次編輯模式沒有改變。解除管理時尚未審核的建議維持 Pending，由之後認領的單位處理。
+
+\textbf{(4) 兩位 Manager 同時處理同一筆建議。}
+審核是「讀取狀態後立刻寫入」，鎖只需要持有幾毫秒，因此用悲觀鎖（F4）。先以 \code{SELECT ... FOR UPDATE} 鎖住該筆建議並確認仍是 Pending，再鎖住廁所、套用修改、更新狀態。第二位 Manager 的 transaction 會等第一位 commit，之後讀到的狀態已不是 Pending，回傳 409。一方核准、另一方拒絕的情況也以同樣的方式處理。鎖的取得順序固定為「建議、廁所」；認領與解除管理則都是先鎖廁所、再更動管理關係，避免 deadlock。
+
+\textbf{(5) 多人同時檢舉同一個目標。}
+若各 transaction 各自新增檢舉後再計數，在 Read Committed 下彼此看不到對方尚未 commit 的檢舉：兩個人同時送出第 2 與第 3 筆時，可能都只數到 2，結果沒有人觸發自動隱藏。我們在新增檢舉前先以 \code{FOR UPDATE} 鎖住被檢舉的目標（F5），使同一目標的檢舉依序執行，計數因此正確。
+
+\textbf{(6) 重複送出。}
+同一位使用者重複檢舉同一個目標由 partial unique index 擋下；重複評論同一間廁所以 \code{INSERT ... ON CONFLICT DO UPDATE} 合併為同一筆（F2）。
+
+\textbf{驗證。}我們撰寫了測試程式，以兩個執行緒同時送出請求（用 barrier 對齊送出的時間）；認領與直接修改的交錯則是由測試程式先開啟一個尚未 commit 的認領 transaction，再送出直接修改。結果如下。前端也實際以兩個分頁登入不同帳號操作，確認衝突時顯示對應的提示。
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+情境 & 兩個請求的結果 & 資料庫的結果 \\
+\midrule
+兩個單位同時認領 & 201 與 409 & 只有一筆 Active 的管理關係，\code{version} 只加 1 \\
+認領尚未 commit 時送出直接修改 & 等待後得到 409 & 資料與修改紀錄都不變 \\
+同時認領與解除管理 & 204 與 201（或 409） & 管理關係一致，沒有 deadlock \\
+兩人以相同版本號編輯 & 201 與 409 & \code{version} 只加 1，內容為其中一方的版本 \\
+兩位 Manager 同時核准 & 200 與 409 & 修改只套用一次 \\
+同時核准與拒絕 & 200 與 409 & 一方成功，另一方被擋下 \\
+兩人同時送出第 2、3 筆檢舉 & 201 與 201，計數為 2 與 3 & 目標被隱藏，三筆檢舉皆為 Resolved \\
+同一人同時送出兩次相同檢舉 & 201 與 409 & 第二筆被 unique index 擋下 \\
+\bottomrule
+\end{tabular}
+\caption{併行情境的實測結果}
+\end{table}
+
+\textbf{資料同步。}後端不保存連線狀態，所有前端讀寫同一個資料庫，因此任何一個前端 commit 的修改，其他前端下一次查詢就會取得。為了讓使用者不必手動重新整理，廁所頁面、修改紀錄與 Manager 的待審清單、轄下廁所清單每 4 秒會在背景重新取得資料（分頁不在前景時暫停）。編輯表單則刻意不自動更新，以免覆蓋使用者正在輸入的內容，改由送出時的版本號檢查來發現衝突。

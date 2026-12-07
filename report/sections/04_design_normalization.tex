@@ -1,0 +1,28 @@
+\subsection{正規化分析與取捨}
+\label{sec:normalization}
+
+本系統的 schema 以 BCNF 為目標，並檢查是否符合 Fourth Normal Form。
+
+\textbf{First Normal Form。}每個 attribute 都只存單一值。廁所的多項設施、每週各日的多個開放時段都沒有塞在 TOILET 的單一欄位中，而是獨立為 TOILET\_AMENITY 與 OPENING\_HOURS；一次修改涉及多個欄位時，也是拆成多筆 TOILET\_REVISION\_ITEM。
+
+\textbf{Second Normal Form。}具有 composite key 的 relation 是 UNIT\_MEMBER、TOILET\_AMENITY、OPENING\_HOURS、FAVORITE 與 TOILET\_REVISION\_ITEM。以 UNIT\_MEMBER 為例，主鍵是 \code{(account_id, unit_id)}，\code{member_status} 與 \code{joined_at} 描述的是「這個帳號在這個單位」的關係，只知道帳號或只知道單位都無法決定它們，因此沒有 partial dependency。其餘四個 relation 同理：設施狀態相依於（廁所，設施），開放與關閉時間相依於（廁所，星期，時段編號）。
+
+\textbf{Third Normal Form 與 BCNF。}各 relation 的 functional dependency 中，determinant 都是 candidate key：
+\begin{itemize}
+  \item TOILET 只保存 \code{district_id} 與 \code{category_id}，縣市、行政區與類別的名稱分別在 DISTRICT 與 TOILET\_CATEGORY，不存在 \code{toilet_id} $\to$ \code{district_id} $\to$ \code{city_name} 這種 transitive dependency。
+  \item TOILET 不保存管理單位的名稱或聯絡方式，這些只存在 MANAGING\_UNIT，兩者的關係在 TOILET\_MANAGEMENT。
+  \item DISTRICT 中 \code{(city_name, district_name)} 是另一個 candidate key，relation 內沒有其他 non-key attribute，符合 BCNF。同樣地，REVIEW 的 \code{(toilet_id, account_id)}、REVIEW\_REPLY 的 \code{review_id}，以及 \code{email}、\code{unit_name}、\code{category_name}、\code{amenity_name} 都是 candidate key，以它們為 determinant 不違反 BCNF；TOILET 的 \code{official_no} 可為 NULL，有值時唯一。
+  \item \textbf{取捨。}\code{address} 是自由文字，內容通常包含行政區，但我們不把它視為 determinant：行政區以 \code{district_id} 為準，使用者新增的廁所由後端依座標取最近廁所的行政區，兩者可能不一致。另外 TOILET\_MANAGEMENT 的 \code{management_status} 可由 \code{ended_at} 是否為 NULL 推得（兩者以 CHECK 保持一致），保留它是因為 partial unique index 的條件需要它，也與其他資料表的狀態欄位一致。
+\end{itemize}
+
+\textbf{Fourth Normal Form。}一間廁所的設施、開放時段、照片、評論與公告是彼此獨立的多值事實，各自放在不同的 relation，沒有任何 relation 同時記錄兩組互相獨立的多值資料，因此不存在 nontrivial multivalued dependency。
+
+\textbf{取捨。}以下幾處是刻意的設計決定：
+
+\begin{enumerate}
+  \item \textbf{平均評分不存欄位}。平均評分、評論數與低評分比例都由 REVIEW 即時計算，避免 derived data 與原始資料不一致。代價是每次列出廁所都要彙總評論；我們用 covering index 讓這個彙總不必讀取資料表，實測在 120 萬筆評論下，一次附近搜尋約 10 毫秒（第~\ref{sec:performance} 節），因此沒有必要為了效能而反正規化。
+  \item \textbf{管理關係獨立成表}。若只需要知道目前的管理單位，在 TOILET 加一個 \code{unit_id} 最簡單；但這樣無法保留管理權移轉的歷史。我們選擇 TOILET\_MANAGEMENT，接受查詢時多一次 join。
+  \item \textbf{修改紀錄採 master–detail}。把一次修改的所有欄位存成單一 JSON 比較省事，但資料庫難以對個別欄位查詢與統計。我們選擇每個欄位一筆 TOILET\_REVISION\_ITEM。不過 \code{old_value} 與 \code{new_value} 以文字保存各種型別的值，資料庫無法檢查其型別，這部分由後端在寫入前依 \code{field_name} 驗證。
+  \item \textbf{REPORT 使用五個 nullable foreign key}。另一種做法是 \code{target_type} 加 \code{target_id} 的多型設計，只需要兩個欄位，但資料庫無法為它建立 foreign key。我們選擇五個欄位加上 \code{CHECK}，以保留 referential integrity；代價是新增一種可檢舉的對象時需要加欄位。
+  \item \textbf{\code{version} 是為了併行控制而加的欄位}，不描述廁所本身，但它完全相依於 \code{toilet_id}，不影響正規型式。
+\end{enumerate}

@@ -1,0 +1,184 @@
+% 由 gen_schema.py 產生，請勿手動修改
+\begin{tikzpicture}[x=1cm,y=1cm,
+  attr/.style={draw,line width=0.35pt,font=\ttfamily\fontsize{6.4}{7}\selectfont,inner sep=0pt,text height=4.6pt,text depth=1.8pt,
+    minimum height=0.40cm,anchor=south west},
+  rel/.style={font=\sffamily\bfseries\fontsize{6.8}{8}\selectfont,anchor=south west,inner sep=0pt},
+  fk/.style={line width=0.5pt,-{Stealth[length=3.2pt,width=3.6pt]},rounded corners=1.2pt}]
+\definecolor{cTOILETREVISION}{HTML}{8C6D1F}
+\definecolor{cANNOUNCEMENT}{HTML}{7B4FA6}
+\definecolor{cREVIEWREPLY}{HTML}{B5477A}
+\definecolor{cPHOTO}{HTML}{2E8B57}
+\definecolor{cREVIEW}{HTML}{C2571A}
+\definecolor{cAMENITY}{HTML}{5C7080}
+\definecolor{cTOILETCATEGORY}{HTML}{8A6D3B}
+\definecolor{cDISTRICT}{HTML}{3B7A8A}
+\definecolor{cMANAGINGUNIT}{HTML}{6B8E23}
+\definecolor{cTOILET}{HTML}{C92A2A}
+\definecolor{cUSERACCOUNT}{HTML}{1C5FAD}
+\node[rel] at (0,-0.250) {USER\_ACCOUNT};
+\node[attr,minimum width=1.420cm] at (0.000,-0.700) {\underline{account\_id}};
+\node[attr,minimum width=1.656cm] at (1.420,-0.700) {display\_name};
+\node[attr,minimum width=1.420cm] at (3.076,-0.700) {email [UQ]};
+\node[attr,minimum width=1.774cm] at (4.496,-0.700) {password\_hash};
+\node[attr,minimum width=1.892cm] at (6.270,-0.700) {account\_status};
+\node[attr,minimum width=1.420cm] at (8.162,-0.700) {created\_at};
+\node[rel] at (0,-1.290) {MANAGING\_UNIT};
+\node[attr,minimum width=1.066cm] at (0.000,-1.740) {\underline{unit\_id}};
+\node[attr,minimum width=1.892cm] at (1.066,-1.740) {unit\_name [UQ]};
+\node[attr,minimum width=1.774cm] at (2.958,-1.740) {contact\_email};
+\node[attr,minimum width=2.482cm] at (4.732,-1.740) {verification\_status};
+\node[attr,minimum width=1.420cm] at (7.214,-1.740) {created\_at};
+\node[rel] at (0,-2.330) {UNIT\_MEMBER};
+\node[attr,minimum width=1.420cm] at (0.000,-2.780) {\underline{account\_id}};
+\node[attr,minimum width=1.066cm] at (1.420,-2.780) {\underline{unit\_id}};
+\node[attr,minimum width=1.774cm] at (2.486,-2.780) {member\_status};
+\node[attr,minimum width=1.302cm] at (4.260,-2.780) {joined\_at};
+\node[rel] at (0,-3.370) {DISTRICT};
+\node[attr,minimum width=1.538cm] at (0.000,-3.820) {\underline{district\_id}};
+\node[attr,minimum width=1.302cm] at (1.538,-3.820) {city\_name};
+\node[attr,minimum width=1.774cm] at (2.840,-3.820) {district\_name};
+\node[rel] at (0,-4.410) {TOILET\_CATEGORY};
+\node[attr,minimum width=1.538cm] at (0.000,-4.860) {\underline{category\_id}};
+\node[attr,minimum width=2.364cm] at (1.538,-4.860) {category\_name [UQ]};
+\node[attr,minimum width=1.538cm] at (3.902,-4.860) {description};
+\node[rel] at (0,-5.450) {AMENITY};
+\node[attr,minimum width=1.420cm] at (0.000,-5.900) {\underline{amenity\_id}};
+\node[attr,minimum width=2.246cm] at (1.420,-5.900) {amenity\_name [UQ]};
+\node[attr,minimum width=1.538cm] at (3.666,-5.900) {description};
+\node[rel] at (0,-6.490) {TOILET};
+\node[attr,minimum width=1.302cm] at (0.000,-6.940) {\underline{toilet\_id}};
+\node[attr,minimum width=1.538cm] at (1.302,-6.940) {district\_id};
+\node[attr,minimum width=1.538cm] at (2.840,-6.940) {category\_id};
+\node[attr,minimum width=1.420cm] at (4.378,-6.940) {created\_by};
+\node[attr,minimum width=2.128cm] at (5.798,-6.940) {official\_no [UQ]};
+\node[attr,minimum width=1.538cm] at (7.926,-6.940) {toilet\_name};
+\node[attr,minimum width=1.066cm] at (9.464,-6.940) {address};
+\node[attr,minimum width=2.246cm] at (10.530,-6.940) {floor\_description};
+\node[attr,minimum width=1.184cm] at (12.776,-6.940) {latitude};
+\node[attr,minimum width=1.302cm] at (13.960,-6.940) {longitude};
+\node[attr,minimum width=1.538cm] at (5.918,-7.340) {description};
+\node[attr,minimum width=1.892cm] at (7.456,-7.340) {official\_grade};
+\node[attr,minimum width=2.128cm] at (9.348,-7.340) {operation\_status};
+\node[attr,minimum width=2.246cm] at (11.476,-7.340) {visibility\_status};
+\node[attr,minimum width=1.066cm] at (13.722,-7.340) {version};
+\node[attr,minimum width=1.420cm] at (14.788,-7.340) {created\_at};
+\node[attr,minimum width=1.420cm] at (16.208,-7.340) {updated\_at};
+\node[rel] at (0,-7.995) {TOILET\_MANAGEMENT};
+\node[attr,minimum width=1.774cm] at (0.000,-8.445) {\underline{management\_id}};
+\node[attr,minimum width=1.302cm] at (1.774,-8.445) {toilet\_id};
+\node[attr,minimum width=1.066cm] at (3.076,-8.445) {unit\_id};
+\node[attr,minimum width=1.420cm] at (4.142,-8.445) {claimed\_by};
+\node[attr,minimum width=2.246cm] at (5.562,-8.445) {management\_status};
+\node[attr,minimum width=1.420cm] at (7.808,-8.445) {started\_at};
+\node[attr,minimum width=1.184cm] at (9.228,-8.445) {ended\_at};
+\node[rel] at (0,-9.100) {TOILET\_AMENITY};
+\node[attr,minimum width=1.302cm] at (0.000,-9.550) {\underline{toilet\_id}};
+\node[attr,minimum width=1.420cm] at (1.302,-9.550) {\underline{amenity\_id}};
+\node[attr,minimum width=2.482cm] at (2.722,-9.550) {availability\_status};
+\node[attr,minimum width=0.712cm] at (5.204,-9.550) {note};
+\node[attr,minimum width=1.420cm] at (5.916,-9.550) {updated\_by};
+\node[attr,minimum width=1.420cm] at (7.336,-9.550) {updated\_at};
+\node[rel] at (0,-10.205) {OPENING\_HOURS};
+\node[attr,minimum width=1.302cm] at (0.000,-10.655) {\underline{toilet\_id}};
+\node[attr,minimum width=1.066cm] at (1.302,-10.655) {\underline{weekday}};
+\node[attr,minimum width=1.302cm] at (2.368,-10.655) {\underline{period\_no}};
+\node[attr,minimum width=1.302cm] at (3.670,-10.655) {open\_time};
+\node[attr,minimum width=1.420cm] at (4.972,-10.655) {close\_time};
+\node[rel] at (0,-11.245) {REVIEW};
+\node[attr,minimum width=1.302cm] at (0.000,-11.695) {\underline{review\_id}};
+\node[attr,minimum width=1.302cm] at (1.302,-11.695) {toilet\_id};
+\node[attr,minimum width=1.420cm] at (2.604,-11.695) {account\_id};
+\node[attr,minimum width=0.948cm] at (4.024,-11.695) {rating};
+\node[attr,minimum width=1.066cm] at (4.972,-11.695) {content};
+\node[attr,minimum width=1.774cm] at (6.038,-11.695) {review\_status};
+\node[attr,minimum width=1.420cm] at (7.812,-11.695) {created\_at};
+\node[attr,minimum width=1.420cm] at (9.232,-11.695) {updated\_at};
+\node[rel] at (0,-12.285) {REVIEW\_REPLY};
+\node[attr,minimum width=1.184cm] at (0.000,-12.735) {\underline{reply\_id}};
+\node[attr,minimum width=1.892cm] at (1.184,-12.735) {review\_id [UQ]};
+\node[attr,minimum width=1.420cm] at (3.076,-12.735) {replied\_by};
+\node[attr,minimum width=1.066cm] at (4.496,-12.735) {content};
+\node[attr,minimum width=1.656cm] at (5.562,-12.735) {reply\_status};
+\node[attr,minimum width=1.420cm] at (7.218,-12.735) {created\_at};
+\node[attr,minimum width=1.420cm] at (8.638,-12.735) {updated\_at};
+\node[rel] at (0,-13.325) {PHOTO};
+\node[attr,minimum width=1.184cm] at (0.000,-13.775) {\underline{photo\_id}};
+\node[attr,minimum width=1.302cm] at (1.184,-13.775) {toilet\_id};
+\node[attr,minimum width=1.538cm] at (2.486,-13.775) {uploaded\_by};
+\node[attr,minimum width=1.184cm] at (4.024,-13.775) {file\_url};
+\node[attr,minimum width=1.066cm] at (5.208,-13.775) {caption};
+\node[attr,minimum width=1.656cm] at (6.274,-13.775) {photo\_status};
+\node[attr,minimum width=1.420cm] at (7.930,-13.775) {created\_at};
+\node[rel] at (0,-14.365) {FAVORITE};
+\node[attr,minimum width=1.420cm] at (0.000,-14.815) {\underline{account\_id}};
+\node[attr,minimum width=1.302cm] at (1.420,-14.815) {\underline{toilet\_id}};
+\node[attr,minimum width=1.420cm] at (2.722,-14.815) {created\_at};
+\node[rel] at (0,-15.405) {ANNOUNCEMENT};
+\node[attr,minimum width=2.010cm] at (0.000,-15.855) {\underline{announcement\_id}};
+\node[attr,minimum width=1.302cm] at (2.010,-15.855) {toilet\_id};
+\node[attr,minimum width=1.538cm] at (3.312,-15.855) {authored\_by};
+\node[attr,minimum width=0.830cm] at (4.850,-15.855) {title};
+\node[attr,minimum width=1.066cm] at (5.680,-15.855) {content};
+\node[attr,minimum width=2.482cm] at (6.746,-15.855) {announcement\_status};
+\node[attr,minimum width=1.656cm] at (9.228,-15.855) {published\_at};
+\node[attr,minimum width=1.420cm] at (10.884,-15.855) {expires\_at};
+\node[rel] at (0,-16.445) {TOILET\_REVISION};
+\node[attr,minimum width=1.538cm] at (0.000,-16.895) {\underline{revision\_id}};
+\node[attr,minimum width=1.302cm] at (1.538,-16.895) {toilet\_id};
+\node[attr,minimum width=1.656cm] at (2.840,-16.895) {submitted\_by};
+\node[attr,minimum width=1.774cm] at (4.496,-16.895) {revision\_type};
+\node[attr,minimum width=2.010cm] at (6.270,-16.895) {revision\_status};
+\node[attr,minimum width=1.538cm] at (8.280,-16.895) {reviewed\_by};
+\node[attr,minimum width=1.656cm] at (9.818,-16.895) {submitted\_at};
+\node[attr,minimum width=1.538cm] at (11.474,-16.895) {reviewed\_at};
+\node[attr,minimum width=1.774cm] at (13.012,-16.895) {decision\_note};
+\node[rel] at (0,-17.550) {TOILET\_REVISION\_ITEM};
+\node[attr,minimum width=1.538cm] at (0.000,-18.000) {\underline{revision\_id}};
+\node[attr,minimum width=1.066cm] at (1.538,-18.000) {\underline{item\_no}};
+\node[attr,minimum width=1.420cm] at (2.604,-18.000) {field\_name};
+\node[attr,minimum width=1.302cm] at (4.024,-18.000) {old\_value};
+\node[attr,minimum width=1.302cm] at (5.326,-18.000) {new\_value};
+\node[rel] at (0,-18.590) {REPORT};
+\node[attr,minimum width=1.302cm] at (0.000,-19.040) {\underline{report\_id}};
+\node[attr,minimum width=1.538cm] at (1.302,-19.040) {reported\_by};
+\node[attr,minimum width=1.302cm] at (2.840,-19.040) {toilet\_id};
+\node[attr,minimum width=1.302cm] at (4.142,-19.040) {review\_id};
+\node[attr,minimum width=1.184cm] at (5.444,-19.040) {photo\_id};
+\node[attr,minimum width=1.184cm] at (6.628,-19.040) {reply\_id};
+\node[attr,minimum width=2.010cm] at (7.812,-19.040) {announcement\_id};
+\node[attr,minimum width=0.948cm] at (9.822,-19.040) {reason};
+\node[attr,minimum width=1.774cm] at (10.770,-19.040) {report\_status};
+\node[attr,minimum width=1.420cm] at (12.544,-19.040) {created\_at};
+\draw[fk,cUSERACCOUNT] (0.710,-2.780) -- (0.710,-2.890) -- (-2.300,-2.890) -- (-2.300,-0.500) -- (0,-0.500);
+\draw[fk,cMANAGINGUNIT] (1.953,-2.780) -- (1.953,-2.955) -- (-1.900,-2.955) -- (-1.900,-1.540) -- (0,-1.540);
+\draw[fk,cDISTRICT] (2.071,-6.940) -- (2.071,-7.450) -- (-1.700,-7.450) -- (-1.700,-3.620) -- (0,-3.620);
+\draw[fk,cTOILETCATEGORY] (3.609,-6.940) -- (3.609,-7.515) -- (-1.500,-7.515) -- (-1.500,-4.660) -- (0,-4.660);
+\draw[fk,cUSERACCOUNT] (5.088,-6.940) -- (5.088,-7.580) -- (-2.300,-7.580) -- (-2.300,-0.500) -- (0,-0.500);
+\draw[fk,cTOILET] (2.425,-8.445) -- (2.425,-8.555) -- (-2.100,-8.555) -- (-2.100,-6.740) -- (0,-6.740);
+\draw[fk,cMANAGINGUNIT] (3.609,-8.445) -- (3.609,-8.620) -- (-1.900,-8.620) -- (-1.900,-1.540) -- (0,-1.540);
+\draw[fk,cUSERACCOUNT] (4.852,-8.445) -- (4.852,-8.685) -- (-2.300,-8.685) -- (-2.300,-0.500) -- (0,-0.500);
+\draw[fk,cTOILET] (0.651,-9.550) -- (0.651,-9.660) -- (-2.100,-9.660) -- (-2.100,-6.740) -- (0,-6.740);
+\draw[fk,cAMENITY] (2.012,-9.550) -- (2.012,-9.725) -- (-1.300,-9.725) -- (-1.300,-5.700) -- (0,-5.700);
+\draw[fk,cUSERACCOUNT] (6.626,-9.550) -- (6.626,-9.790) -- (-2.300,-9.790) -- (-2.300,-0.500) -- (0,-0.500);
+\draw[fk,cTOILET] (0.651,-10.655) -- (0.651,-10.765) -- (-2.100,-10.765) -- (-2.100,-6.740) -- (0,-6.740);
+\draw[fk,cTOILET] (1.953,-11.695) -- (1.953,-11.805) -- (-2.100,-11.805) -- (-2.100,-6.740) -- (0,-6.740);
+\draw[fk,cUSERACCOUNT] (3.314,-11.695) -- (3.314,-11.870) -- (-2.300,-11.870) -- (-2.300,-0.500) -- (0,-0.500);
+\draw[fk,cREVIEW] (2.130,-12.735) -- (2.130,-12.845) -- (-1.100,-12.845) -- (-1.100,-11.495) -- (0,-11.495);
+\draw[fk,cUSERACCOUNT] (3.786,-12.735) -- (3.786,-12.910) -- (-2.300,-12.910) -- (-2.300,-0.500) -- (0,-0.500);
+\draw[fk,cTOILET] (1.835,-13.775) -- (1.835,-13.885) -- (-2.100,-13.885) -- (-2.100,-6.740) -- (0,-6.740);
+\draw[fk,cUSERACCOUNT] (3.255,-13.775) -- (3.255,-13.950) -- (-2.300,-13.950) -- (-2.300,-0.500) -- (0,-0.500);
+\draw[fk,cUSERACCOUNT] (0.710,-14.815) -- (0.710,-14.925) -- (-2.300,-14.925) -- (-2.300,-0.500) -- (0,-0.500);
+\draw[fk,cTOILET] (2.071,-14.815) -- (2.071,-14.990) -- (-2.100,-14.990) -- (-2.100,-6.740) -- (0,-6.740);
+\draw[fk,cTOILET] (2.661,-15.855) -- (2.661,-15.965) -- (-2.100,-15.965) -- (-2.100,-6.740) -- (0,-6.740);
+\draw[fk,cUSERACCOUNT] (4.081,-15.855) -- (4.081,-16.030) -- (-2.300,-16.030) -- (-2.300,-0.500) -- (0,-0.500);
+\draw[fk,cTOILET] (2.189,-16.895) -- (2.189,-17.005) -- (-2.100,-17.005) -- (-2.100,-6.740) -- (0,-6.740);
+\draw[fk,cUSERACCOUNT] (3.668,-16.895) -- (3.668,-17.070) -- (-2.300,-17.070) -- (-2.300,-0.500) -- (0,-0.500);
+\draw[fk,cUSERACCOUNT] (9.049,-16.895) -- (9.049,-17.135) -- (-2.300,-17.135) -- (-2.300,-0.500) -- (0,-0.500);
+\draw[fk,cTOILETREVISION] (0.769,-18.000) -- (0.769,-18.110) -- (-0.300,-18.110) -- (-0.300,-16.695) -- (0,-16.695);
+\draw[fk,cUSERACCOUNT] (2.071,-19.040) -- (2.071,-19.150) -- (-2.300,-19.150) -- (-2.300,-0.500) -- (0,-0.500);
+\draw[fk,cTOILET] (3.491,-19.040) -- (3.491,-19.215) -- (-2.100,-19.215) -- (-2.100,-6.740) -- (0,-6.740);
+\draw[fk,cREVIEW] (4.793,-19.040) -- (4.793,-19.280) -- (-1.100,-19.280) -- (-1.100,-11.495) -- (0,-11.495);
+\draw[fk,cPHOTO] (6.036,-19.040) -- (6.036,-19.345) -- (-0.900,-19.345) -- (-0.900,-13.575) -- (0,-13.575);
+\draw[fk,cREVIEWREPLY] (7.220,-19.040) -- (7.220,-19.410) -- (-0.700,-19.410) -- (-0.700,-12.535) -- (0,-12.535);
+\draw[fk,cANNOUNCEMENT] (8.817,-19.040) -- (8.817,-19.475) -- (-0.500,-19.475) -- (-0.500,-15.655) -- (0,-15.655);
+\end{tikzpicture}

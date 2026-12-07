@@ -1,0 +1,154 @@
+\subsection{Data Dictionary}
+
+各 relation 單一欄位的主鍵（\code{xxx_id}）為 \code{BIGINT}，由資料庫自動產生；foreign key 欄位皆為 \code{BIGINT}；composite 主鍵的組成見各列的標示。「NN」表示 \code{NOT NULL}，「UQ」表示 \code{UNIQUE}。時間欄位型別為 \code{TIMESTAMPTZ}，狀態欄位為 \code{VARCHAR(20)} 並以 \code{CHECK} 限制值域。
+
+{\footnotesize
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.0}
+\begin{longtable}{@{}p{3.6cm}p{2.85cm}p{2.85cm}p{7.1cm}@{}}
+\toprule
+Relation & Attribute & Type / Key & 說明與限制 \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+USER\_ACCOUNT & \code{account_id} & PK & 帳號識別碼 \\
+ & \code{display_name} & VARCHAR(50), NN & 顯示名稱 \\
+ & \code{email} & VARCHAR(255), UQ, NN & 登入用的電子郵件 \\
+ & \code{password_hash} & VARCHAR(255), NN & bcrypt 雜湊，不存明文 \\
+ & \code{account_status} & NN & \{Active, Suspended, Closed\} \\
+ & \code{created_at} & NN & 建立時間 \\
+\midrule
+MANAGING\_UNIT & \code{unit_id} & PK & 管理單位識別碼 \\
+ & \code{unit_name} & VARCHAR(100), UQ, NN & 政府機關、企業或其他管理單位的名稱 \\
+ & \code{contact_email} & VARCHAR(255) & 聯絡信箱；官方資料匯入的單位沒有此資訊 \\
+ & \code{verification_status} & NN & \{Pending, Verified, Rejected\}；僅 Verified 單位的成員可執行 Manager 功能 \\
+ & \code{created_at} & NN & 建立時間 \\
+\midrule
+UNIT\_MEMBER & \code{account_id} & PK, FK & 參考 USER\_ACCOUNT \\
+ & \code{unit_id} & PK, FK & 參考 MANAGING\_UNIT \\
+ & \code{member_status} & NN & \{Active, Inactive\}；離開單位時改為 Inactive \\
+ & \code{joined_at} & NN & 成員關係生效時間 \\
+\midrule
+DISTRICT & \code{district_id} & PK & 行政區識別碼 \\
+ & \code{city_name} & VARCHAR(50), NN & 縣市名稱 \\
+ & \code{district_name} & VARCHAR(50), NN & 鄉鎮市區名稱；與 \code{city_name} 共同 UNIQUE \\
+\midrule
+TOILET\_CATEGORY & \code{category_id} & PK & 場所類別識別碼 \\
+ & \code{category_name} & VARCHAR(50), UQ, NN & 例如交通、公園、商業營業場所 \\
+ & \code{description} & VARCHAR(255) & 補充說明 \\
+\midrule
+AMENITY & \code{amenity_id} & PK & 設施種類識別碼 \\
+ & \code{amenity_name} & VARCHAR(50), UQ, NN & 例如無障礙設施、尿布臺、衛生紙 \\
+ & \code{description} & VARCHAR(255) & 補充說明 \\
+\midrule
+TOILET & \code{toilet_id} & PK & 廁所識別碼 \\
+ & \code{district_id} & FK, NN & 參考 DISTRICT \\
+ & \code{category_id} & FK, NN & 參考 TOILET\_CATEGORY \\
+ & \code{created_by} & FK & 新增者，參考 USER\_ACCOUNT；官方匯入為 NULL \\
+ & \code{official_no} & VARCHAR(20), UQ & 環境部建檔編號；使用者新增的廁所為 NULL \\
+ & \code{toilet_name} & VARCHAR(100), NN & 名稱 \\
+ & \code{address} & VARCHAR(255), NN & 地址 \\
+ & \code{floor_description} & VARCHAR(50) & 樓層或建築物內的位置 \\
+ & \code{latitude} & DECIMAL(9,6), NN & 緯度，$-90$ 到 $90$ \\
+ & \code{longitude} & DECIMAL(9,6), NN & 經度，$-180$ 到 $180$ \\
+ & \code{description} & TEXT & 位置或使用方式的補充說明 \\
+ & \code{official_grade} & VARCHAR(10) & 官方評鑑等級 \{特優級, 優等級, 普通級, 改善級, 不合格\}；僅官方資料有值（改善級目前的資料中沒有出現） \\
+ & \code{operation_status} & NN & \{Open, TemporarilyClosed, PermanentlyClosed\} \\
+ & \code{visibility_status} & NN & \{Public, Hidden\}；累積檢舉達門檻時為 Hidden \\
+ & \code{version} & INTEGER, NN & 樂觀鎖的版本號，預設 1，每次修改資料、認領或解除管理時加 1 \\
+ & \code{created_at}, \code{updated_at} & NN & 建立時間、最近更新時間 \\
+\midrule
+TOILET\_MANAGEMENT & \code{management_id} & PK & 管理關係識別碼 \\
+ & \code{toilet_id} & FK, NN & 參考 TOILET \\
+ & \code{unit_id} & FK, NN & 參考 MANAGING\_UNIT \\
+ & \code{claimed_by} & FK & 執行認領的帳號；官方匯入時預先建立的關係為 NULL \\
+ & \code{management_status} & NN & \{Active, Ended\}；同一間廁所最多一筆 Active \\
+ & \code{started_at} & NN & 生效時間 \\
+ & \code{ended_at} &  & 結束時間；Active 時為 NULL，Ended 時必須有值 \\
+\midrule
+TOILET\_AMENITY & \code{toilet_id} & PK, FK & 參考 TOILET \\
+ & \code{amenity_id} & PK, FK & 參考 AMENITY \\
+ & \code{availability_status} & NN & \{Available, Unavailable, Unknown\} \\
+ & \code{note} & VARCHAR(255) & 設施位置或數量的補充說明 \\
+ & \code{updated_by} & FK & 最近更新者；官方匯入為 NULL \\
+ & \code{updated_at} & NN & 最近更新時間 \\
+\midrule
+OPENING\_HOURS & \code{toilet_id} & PK, FK & 參考 TOILET \\
+ & \code{weekday} & SMALLINT, PK & 0 到 6，0 為週日 \\
+ & \code{period_no} & SMALLINT, PK & 同一天內的時段編號，從 1 開始 \\
+ & \code{open_time}, \code{close_time} & TIME, NN & \code{close_time} 須晚於 \code{open_time}；全天開放約定為 00:00–23:59，跨午夜的時段拆成兩筆 \\
+\midrule
+REVIEW & \code{review_id} & PK & 評論識別碼 \\
+ & \code{toilet_id} & FK, NN & 被評論的廁所；與 \code{account_id} 共同 UNIQUE \\
+ & \code{account_id} & FK, NN & 發表評論的帳號 \\
+ & \code{rating} & SMALLINT, NN & 1 到 5 \\
+ & \code{content} & TEXT & 評論文字 \\
+ & \code{review_status} & NN & \{Active, Deleted, Hidden\}；Deleted 為使用者自行刪除，Hidden 為檢舉達門檻 \\
+ & \code{created_at}, \code{updated_at} & NN & 建立時間、最近修改時間 \\
+\midrule
+REVIEW\_REPLY & \code{reply_id} & PK & 回覆識別碼 \\
+ & \code{review_id} & FK, UQ, NN & 參考 REVIEW；每則評論最多一筆回覆 \\
+ & \code{replied_by} & FK, NN & 發表回覆的 Manager 帳號 \\
+ & \code{content} & TEXT, NN & 回覆內容 \\
+ & \code{reply_status} & NN & \{Active, Deleted, Hidden\} \\
+ & \code{created_at}, \code{updated_at} & NN & 建立時間、最近修改時間 \\
+\midrule
+PHOTO & \code{photo_id} & PK & 照片識別碼 \\
+ & \code{toilet_id} & FK, NN & 照片所屬的廁所 \\
+ & \code{uploaded_by} & FK, NN & 上傳者 \\
+ & \code{file_url} & VARCHAR(500), NN & 檔案位置 \\
+ & \code{caption} & VARCHAR(255) & 說明 \\
+ & \code{photo_status} & NN & \{Active, Deleted, Hidden\} \\
+ & \code{created_at} & NN & 上傳時間 \\
+\midrule
+FAVORITE & \code{account_id} & PK, FK & 參考 USER\_ACCOUNT \\
+ & \code{toilet_id} & PK, FK & 參考 TOILET \\
+ & \code{created_at} & NN & 加入收藏的時間 \\
+\midrule
+ANNOUNCEMENT & \code{announcement_id} & PK & 公告識別碼 \\
+ & \code{toilet_id} & FK, NN & 公告所屬的廁所 \\
+ & \code{authored_by} & FK, NN & 發布公告的 Manager 帳號 \\
+ & \code{title} & VARCHAR(100), NN & 標題 \\
+ & \code{content} & TEXT, NN & 內容 \\
+ & \code{announcement_status} & NN & \{Draft, Published, Archived\} \\
+ & \code{published_at} &  & 發布時間；Draft 時為 NULL（由後端保證），其餘狀態必須有值（CHECK） \\
+ & \code{expires_at} &  & 失效時間；無期限時為 NULL，有值時須晚於 \code{published_at} \\
+\midrule
+TOILET\_REVISION & \code{revision_id} & PK & 修改事件識別碼 \\
+ & \code{toilet_id} & FK, NN & 被修改的廁所 \\
+ & \code{submitted_by} & FK, NN & 提出或直接執行修改的帳號 \\
+ & \code{revision_type} & VARCHAR(30), NN & \{DirectUserEdit, UserSuggestion, ManagerEdit\} \\
+ & \code{revision_status} & NN & \{Pending, Applied, Rejected\}；只有 UserSuggestion 可以是 Pending 或 Rejected \\
+ & \code{reviewed_by} & FK & 處理建議的 Manager；不需審核時為 NULL \\
+ & \code{submitted_at} & NN & 提交時間 \\
+ & \code{reviewed_at} &  & 處理時間 \\
+ & \code{decision_note} & VARCHAR(255) & 核准或拒絕時的說明 \\
+\midrule
+TOILET\_REVISION\_ & \code{revision_id} & PK, FK & 參考 TOILET\_REVISION，\code{ON DELETE CASCADE} \\
+ITEM & \code{item_no} & SMALLINT, PK & 同一次修改中的項目編號 \\
+ & \code{field_name} & VARCHAR(50), NN & 被修改的欄位。一般欄位為欄位名稱；設施為 \code{amenity:<amenity_id>}；開放時間為 \code{hours:<weekday>} \\
+ & \code{old_value}, \code{new_value} & TEXT & 修改前後的值，以文字保存 \\
+\midrule
+REPORT & \code{report_id} & PK & 檢舉識別碼 \\
+ & \code{reported_by} & FK, NN & 提出檢舉的帳號 \\
+ & \code{toilet_id}, \code{review_id}, \code{photo_id}, \code{reply_id}, \code{announcement_id} & FK & 被檢舉的目標，五者恰好一個不為 NULL \\
+ & \code{reason} & TEXT, NN & 檢舉理由 \\
+ & \code{report_status} & NN & \{Open, Resolved\}；目標被自動隱藏後為 Resolved \\
+ & \code{created_at} & NN & 檢舉時間 \\
+\end{longtable}
+\addtocounter{table}{-1}
+}
+
+\subsection{Integrity Constraints}
+
+除了主鍵、外鍵與上表的值域限制，系統另有以下限制。前四項由資料庫保證，後兩項牽涉多個 relation，由後端在 transaction 中檢查。
+
+\begin{enumerate}
+  \item \textbf{同一間廁所最多一筆 Active 的管理關係}：在 \code{toilet_management(toilet_id)} 上建立只包含 Active 資料列的 partial unique index。
+  \item \textbf{每筆檢舉恰好一個目標}：\code{CHECK (num_nonnulls(toilet_id, review_id, photo_id, reply_id, announcement_id) = 1)}。
+  \item \textbf{同一帳號對同一目標只能檢舉一次}：五個目標欄位各建立一個 \code{(reported_by, 目標)} 的 partial unique index。
+  \item \textbf{狀態與時間欄位一致}：管理關係為 Active 若且唯若 \code{ended_at} 為 NULL；公告不是 Draft 時必須有 \code{published_at}；只有 UserSuggestion 類型的修改可以是 Pending 或 Rejected。
+  \item \textbf{Manager 的權限範圍}：只能修改、回覆、發布公告於自己所屬單位目前管理的廁所。
+  \item \textbf{修改與正式資料同步}：修改事件轉為 Applied 與正式資料的更新必須在同一個 transaction 中完成，且每次套用都讓 \code{toilet.version} 加 1。
+\end{enumerate}
