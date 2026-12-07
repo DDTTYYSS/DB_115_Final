@@ -164,6 +164,8 @@ def approve_revision(revision_id: int, body: DecisionIn | None = None,
         # [併行控制] 再鎖 toilet 列，擋住同時進行的直接修改；鎖的順序固定為 revision -> toilet
         toilet = conn.execute("SELECT * FROM toilet WHERE toilet_id = %s FOR UPDATE",
                               (revision["toilet_id"],)).fetchone()
+        # 解除管理必須先取得同一個列鎖，所以持有鎖之後再確認一次管理權，結果不會再改變
+        require_managed(conn, revision["toilet_id"], manager)
         stored = conn.execute(
             "SELECT item_no, field_name, new_value FROM toilet_revision_item WHERE revision_id = %s ORDER BY item_no",
             (revision_id,),
