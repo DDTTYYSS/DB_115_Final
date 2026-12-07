@@ -44,7 +44,7 @@ export default function EditToilet() {
   const load = useCallback(async () => {
     setError(''); setConflict(false); setResult(null)
     try {
-      const t = await api.toilet(id)
+      const t = await api.toilet(id, { track: false })
       setToilet(t)
       setOriginal(formFromDetail(t))
       setForm(formFromDetail(t))

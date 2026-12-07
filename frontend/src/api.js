@@ -74,7 +74,8 @@ export const api = {
 
   // 廁所
   searchToilets: (q) => request('GET', '/toilets', { query: q }).then(items),
-  toilet: (id) => request('GET', `/toilets/${id}`),
+  // track: false 用於背景自動更新，不寫入瀏覽紀錄
+  toilet: (id, { track = true } = {}) => request('GET', `/toilets/${id}`, track ? {} : { query: { track: false } }),
   createToilet: (b) => request('POST', '/toilets', { body: b }),
   reviews: (id, limit, offset) => request('GET', `/toilets/${id}/reviews`, { query: { limit, offset } }).then(items),
   photos: (id) => request('GET', `/toilets/${id}/photos`).then(items),

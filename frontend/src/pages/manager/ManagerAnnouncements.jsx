@@ -17,7 +17,7 @@ export default function ManagerAnnouncements() {
 
   const load = useCallback(async () => {
     try {
-      const [t, items] = await Promise.all([api.toilet(id), api.managerAnnouncements(id)])
+      const [t, items] = await Promise.all([api.toilet(id, { track: false }), api.managerAnnouncements(id)])
       setToilet(t)
       setList(items)
     } catch (e) { setError(e.detail) }
