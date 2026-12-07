@@ -33,8 +33,12 @@ function AuthForm({ mode }) {
 
   return (
     <div className="page tiny">
-      <h2>{isRegister ? '註冊' : '登入'}</h2>
-      <form onSubmit={submit} className="card">
+      <form onSubmit={submit} className="card auth-card">
+        <div className="auth-head">
+          <div className="brand-mark">WC</div>
+          <h2>{isRegister ? '建立帳號' : '登入找廁所'}</h2>
+          <div className="muted small">公共廁所資訊共享平台</div>
+        </div>
         {isRegister && (
           <label>顯示名稱
             <input required maxLength={50} value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
@@ -49,7 +53,7 @@ function AuthForm({ mode }) {
         <ErrorBox error={error} />
         <button type="submit" className="primary" disabled={busy}>{isRegister ? '建立帳號' : '登入'}</button>
       </form>
-      <p className="small">
+      <p className="small" style={{ textAlign: 'center' }}>
         {isRegister
           ? <>已經有帳號？<Link to="/login" state={location.state}>登入</Link></>
           : <>還沒有帳號？<Link to="/register" state={location.state}>註冊</Link></>}

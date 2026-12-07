@@ -48,7 +48,7 @@ export function LocationPicker({ lat, lng, onPick, fallback = [25.0478, 121.517]
         <TileLayer url={TILE_URL} attribution={TILE_ATTR} />
         <ClickToPick onPick={onPick} />
         {has && <Recenter lat={lat} lng={lng} />}
-        {has && <CircleMarker center={[lat, lng]} radius={9} pathOptions={{ color: '#d6336c', fillOpacity: 0.8 }} />}
+        {has && <CircleMarker center={[lat, lng]} radius={9} pathOptions={{ color: '#fff', weight: 3, fillColor: '#e03131', fillOpacity: 1 }} />}
       </MapContainer>
       <div className="small muted">
         {has ? `已選位置：${lat.toFixed(6)}, ${lng.toFixed(6)}（點地圖可重新選擇）` : '請在地圖上點選廁所位置'}

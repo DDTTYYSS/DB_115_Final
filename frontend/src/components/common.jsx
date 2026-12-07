@@ -56,7 +56,7 @@ export function Modal({ title, onClose, children }) {
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <strong>{title}</strong>
-          <button className="link" onClick={onClose}>✕</button>
+          <button className="link" onClick={onClose} aria-label="關閉">✕</button>
         </div>
         {children}
       </div>
@@ -132,11 +132,14 @@ export function ToiletCard({ t, extra, onHover }) {
     <div className="card toilet-card" onMouseEnter={() => onHover?.(t.toilet_id)} onMouseLeave={() => onHover?.(null)}>
       <div className="row between">
         <Link to={`/toilets/${t.toilet_id}`} className="title">{t.toilet_name}</Link>
-        {t.distance_m !== undefined && t.distance_m !== null && <span className="muted">{fmtDistance(t.distance_m)}</span>}
+        {t.distance_m !== undefined && t.distance_m !== null && <span className="dist">{fmtDistance(t.distance_m)}</span>}
       </div>
       <div className="muted small">{t.address}</div>
       <div className="row wrap small">
-        <span><Stars value={t.avg_rating} /> {num(t.avg_rating) !== null && `${fmtRating(t.avg_rating)}（${t.review_count}）`}</span>
+        <span>
+          <Stars value={t.avg_rating} />{' '}
+          {num(t.avg_rating) !== null && <><span className="rating-num">{fmtRating(t.avg_rating)}</span><span className="muted">（{t.review_count}）</span></>}
+        </span>
         {t.category_name && <span className="badge">{t.category_name}</span>}
         {t.official_grade && <span className="badge grade">{t.official_grade}</span>}
         <StatusBadge status={t.operation_status} />

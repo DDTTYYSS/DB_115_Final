@@ -1,4 +1,4 @@
-import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from './context'
 import MapPage from './pages/MapPage'
 import ToiletDetail from './pages/ToiletDetail'
@@ -28,7 +28,7 @@ function Header() {
   const navigate = useNavigate()
   return (
     <header className="topbar">
-      <NavLink to="/" className="brand">🚻 找廁所</NavLink>
+      <NavLink to="/" className="brand"><span className="brand-mark">WC</span>找廁所</NavLink>
       <nav>
         <NavLink to="/" end>地圖</NavLink>
         <NavLink to="/toilets/new">新增廁所</NavLink>
@@ -46,13 +46,14 @@ function Header() {
       <div className="account">
         {account ? (
           <>
+            <span className="avatar" aria-hidden="true">{Array.from(account.display_name || '?')[0]}</span>
             <NavLink to="/profile">{account.display_name}</NavLink>
             <button className="link" onClick={() => { logout(); navigate('/') }}>登出</button>
           </>
         ) : (
           <>
             <NavLink to="/login">登入</NavLink>
-            <NavLink to="/register">註冊</NavLink>
+            <NavLink to="/register" className="cta">註冊</NavLink>
           </>
         )}
       </div>
@@ -80,7 +81,7 @@ export default function App() {
           <Route path="/manager/revisions" element={<RequireAuth manager><ManagerRevisions /></RequireAuth>} />
           <Route path="/manager/stats" element={<RequireAuth manager><ManagerStats /></RequireAuth>} />
           <Route path="/manager/toilets/:id/announcements" element={<RequireAuth manager><ManagerAnnouncements /></RequireAuth>} />
-          <Route path="*" element={<div className="page">找不到頁面。</div>} />
+          <Route path="*" element={<div className="page"><div className="empty">找不到這個頁面。<Link to="/">回到地圖</Link></div></div>} />
         </Routes>
       </main>
     </div>
