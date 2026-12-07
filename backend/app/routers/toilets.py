@@ -344,6 +344,13 @@ def _load_toilet(conn, toilet_id: int) -> dict:
     return toilet
 
 
+def _recheck_mode(conn, toilet_id: int, account_id: int, mode: str) -> None:
+    """[併行控制] apply_items 之後已持有廁所的列鎖，而認領／解除管理都必須先取得同一個鎖，
+    所以此時重新讀到的編輯模式不會再改變。若與一開始判斷的不同（剛好有人認領或解除），整筆回復。"""
+    if rev.edit_mode(conn, toilet_id, account_id) != mode:
+        raise HTTPException(409, "這間廁所的管理狀態剛剛改變，請重新載入後再試")
+
+
 @router.post("/toilets/{toilet_id}/revisions", status_code=201)
 def submit_revision(toilet_id: int, body: RevisionIn, account_id: int = Depends(current_account)):
     # 以下全部在同一個 transaction：revision、items 與正式資料要嘛一起成功、要嘛一起回復
@@ -364,6 +371,7 @@ def submit_revision(toilet_id: int, body: RevisionIn, account_id: int = Depends(
         revision_type = "ManagerEdit" if mode == "manager" else "DirectUserEdit"
         # [併行控制] Optimistic Locking：version 不符 -> 409，整個 transaction 回復
         version = rev.apply_items(conn, toilet_id, items, account_id, body.version)
+        _recheck_mode(conn, toilet_id, account_id, mode)
         revision_id = rev.insert_revision(conn, toilet_id, account_id, revision_type, "Applied", items)
     return {"revision_id": revision_id, "revision_type": revision_type,
             "revision_status": "Applied", "version": version}
@@ -399,6 +407,7 @@ def revert_revision(toilet_id: int, revision_id: int, body: RevertIn,
         revision_type = "ManagerEdit" if mode == "manager" else "DirectUserEdit"
         # [併行控制] 還原也是一次修改，同樣以 version 做 Optimistic Locking
         version = rev.apply_items(conn, toilet_id, items, account_id, body.version)
+        _recheck_mode(conn, toilet_id, account_id, mode)
         new_id = rev.insert_revision(conn, toilet_id, account_id, revision_type, "Applied", items)
     return {"revision_id": new_id, "revision_type": revision_type,
             "revision_status": "Applied", "version": version}
