@@ -118,6 +118,8 @@ python3 -m venv .venv && .venv/bin/pip install -r db/seed/requirements.txt
 .venv/bin/python db/seed/generate.py
 ```
 
+要更大的資料量時，以 `SCALE` 等比例放大使用者、評論、照片與收藏的數量，例如 `SCALE=3 .venv/bin/python db/seed/generate.py` 會產生 360 萬筆評論（約需 3 分鐘、記憶體約 1.8 GB）。
+
 ## 分析與效能
 
 | 檔案 | 內容 |

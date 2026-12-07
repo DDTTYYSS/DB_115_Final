@@ -1,6 +1,7 @@
 services:
   postgres:
     image: postgres:16
+    shm_size: 1gb            # 預設 64MB 不夠平行 VACUUM 與平行查詢使用（資料量達數百萬筆時會失敗）
     environment:
       POSTGRES_USER: toilet
       POSTGRES_PASSWORD: toilet

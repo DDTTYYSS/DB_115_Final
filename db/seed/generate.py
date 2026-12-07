@@ -37,11 +37,13 @@ SPAN = (END - START).total_seconds()
 # 所有生成帳號的密碼皆為 password123（bcrypt）
 PASSWORD_HASH = "$2b$10$.SX8yM9wCr99Bs3dQS9yTuUJ2ZL0WiIIbl1fbkiWSnPIhYZxAVO36"
 
-N_USERS = 60_000
-N_REVIEWS = 1_200_000
+# SCALE 可放大使用者與其行為的資料量，例如 SCALE=3 會產生 360 萬筆評論（預設 1）
+SCALE = float(os.environ.get("SCALE", "1"))
+N_USERS = int(60_000 * SCALE)
+N_REVIEWS = int(1_200_000 * SCALE)
 N_USER_TOILETS = 3_000
-N_PHOTOS = 60_000
-N_FAVORITES = 250_000
+N_PHOTOS = int(60_000 * SCALE)
+N_FAVORITES = int(250_000 * SCALE)
 N_SUGGEST, N_DIRECT, N_MANAGER_EDIT = 30_000, 4_000, 6_000
 N_ANNOUNCE = 3_500
 N_VIEW, N_SEARCH = 250_000, 150_000
@@ -319,7 +321,7 @@ def main() -> None:
         updated = between(created, END) if rng.random() < 0.05 else created
         status = "Deleted" if rng.random() < 0.02 else "Active"
         reviews.append([r0 + len(reviews), tid, aid, rating, review_text(rating), status, created, updated])
-    for rv in rng.sample(reviews, 3600):                 # 因檢舉被隱藏
+    for rv in rng.sample(reviews, int(3600 * SCALE)):    # 因檢舉被隱藏
         rv[5] = "Hidden"
 
     # ---------------------------------------------------------- Manager 回覆
@@ -523,7 +525,7 @@ def main() -> None:
     for rv in reviews:
         if rv[5] == "Hidden":
             add_reports("review", rv[0], rv[2], rv[6], REPORT_THRESHOLD, True)
-    for rv in rng.sample(reviews, 6000):
+    for rv in rng.sample(reviews, int(6000 * SCALE)):
         if rv[5] == "Active":
             add_reports("review", rv[0], rv[2], rv[6], rng.choice([1, 1, 2]), False)
     for ph in photos:

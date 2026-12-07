@@ -49,6 +49,27 @@
 | a. 全部索引 | **22–62 ms** |
 | b. 沒有 `idx_management_unit` 與 `review` 的 `toilet_id` 索引 | 179–181 ms |
 
+## 資料放大三倍（評論 360 萬筆）
+
+以 `SCALE=3` 另建一個資料庫重做同一份實驗（廁所數不變，評論、使用者、照片、收藏為三倍；資料庫 1.2 GB，其中 `review` 資料 388 MB、索引 535 MB）。
+
+| 情況 | 120 萬筆 | 360 萬筆 |
+|---|---|---|
+| E1-a 全部索引 | 7–10 ms | 13–24 ms |
+| E1-b 沒有 covering index | 52–91 ms | 197–498 ms |
+| E1-c 沒有 `toilet_id` 索引 | 42–50 s | 115–165 s |
+| E1-d 沒有 `idx_toilet_geo` | 24–35 ms | 31–43 ms |
+| E2-a / b / c | 0.2 / 45–63 / 52–125 ms | 0.5–0.7 / 39–42 / 36–40 ms |
+| E3-a 相關子查詢 | 2.0–3.6 s | 15.0–15.4 s |
+| E3-b `FILTER` | 0.87–0.99 s | 2.2–3.2 s |
+| E4-a 全部索引 | 22–62 ms | 150–281 ms |
+| E4-b 少兩個索引 | 179–181 ms | 501–505 ms |
+
+- covering index 的時間只增加為約 2 倍，一般索引增加為 3–5 倍：`review` 超過 shared buffers 後，回表的隨機讀取變貴，兩者差距由 5–10 倍擴大到 15–20 倍。
+- E3 的兩種寫法差距由約 3 倍擴大到 5–7 倍，理由相同。
+- 產生這份資料約需 3 分鐘、記憶體 1.8 GB；`pg_dump | gzip -9` 為 105 MB，超過 GitHub 單一檔案 100 MB 的上限（`SCALE=2` 估計約 70 MB）。
+- PostgreSQL 容器預設的 `/dev/shm` 只有 64 MB，這個資料量下 `VACUUM`（平行建索引清理）會失敗：`could not resize shared memory segment ... No space left on device`。`docker-compose.yml` 已設定 `shm_size: 1gb`。
+
 ## 實作時學到的事
 
 批次匯入之後要執行 `VACUUM ANALYZE`，否則：
