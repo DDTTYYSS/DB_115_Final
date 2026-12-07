@@ -64,6 +64,11 @@ def claim_toilet(body: ClaimIn, manager: Manager = Depends(require_manager)):
     if body.unit_id not in manager.unit_ids:
         raise HTTPException(403, "您不屬於這個管理單位")
     with tx() as conn:
+        # [併行控制] 認領會改變「誰能直接修改」，所以讓版本號加 1：
+        # 認領前載入表單、認領後才送出的直接修改會因 version 不符得到 409，不會寫進已認領的廁所。
+        cur = conn.execute("UPDATE toilet SET version = version + 1 WHERE toilet_id = %s", (body.toilet_id,))
+        if cur.rowcount == 0:
+            raise HTTPException(404, "找不到這間廁所")
         try:
             # [併行控制] 不先 SELECT 檢查再 INSERT（那會有 race）。直接 INSERT，
             # 由 partial unique index uq_management_active（toilet_id WHERE status = 'Active'）
@@ -86,6 +91,9 @@ def claim_toilet(body: ClaimIn, manager: Manager = Depends(require_manager)):
 @router.delete("/claims/{toilet_id}", status_code=204)
 def release_toilet(toilet_id: int, manager: Manager = Depends(require_manager)):
     with tx() as conn:
+        # [併行控制] 解除管理同樣改變編輯模式，版本號加 1（理由同認領）。
+        # 鎖的順序與認領一致：先廁所、再管理關係，避免認領與解除同時發生時 deadlock。
+        conn.execute("UPDATE toilet SET version = version + 1 WHERE toilet_id = %s", (toilet_id,))
         # 不刪除，改為 Ended 以保留管理權歷史
         cur = conn.execute(
             """

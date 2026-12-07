@@ -162,7 +162,7 @@
 | Method | Path | Body | 說明 |
 |---|---|---|---|
 | GET | `/manager/toilets?unit_id=&q=&limit=50&offset=0` | | 轄下廁所：`ToiletSummary` + `unit_id`、`unit_name`、`pending_revisions`；`unit_id` 不給代表所屬的全部單位 |
-| POST | `/manager/claims` | `{toilet_id, unit_id}` | 認領，`201 {management_id}`；已被認領回 `409` |
+| POST | `/manager/claims` | `{toilet_id, unit_id}` | 認領，`201 {management_id}`；已被認領回 `409`。認領與解除管理都會讓 `toilet.version` 加 1 |
 | DELETE | `/manager/claims/{toilet_id}` | | 解除管理（關係改為 `Ended`），`204` |
 | GET | `/manager/revisions?status=Pending` | | 轄下廁所的 `Revision[]`；`status` 為 `Pending` / `Applied` / `Rejected` |
 | POST | `/manager/revisions/{id}/approve` | `{decision_note?}` | 核准並套用；非 `Pending` 回 `409` |
