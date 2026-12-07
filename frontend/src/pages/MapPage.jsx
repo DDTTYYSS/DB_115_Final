@@ -9,7 +9,7 @@ import { fmtDistance, fmtRating, num } from '../util'
 
 const TAIPEI_MAIN = [25.0478, 121.517]
 const RADII = [300, 500, 1000, 2000, 5000]
-const STATUS_COLOR = { Open: '#1c7ed6', TemporarilyClosed: '#f08c00', PermanentlyClosed: '#868e96' }
+const STATUS_COLOR = { Open: '#0b7285', TemporarilyClosed: '#f08c00', PermanentlyClosed: '#868e96' }
 
 // 離開頁面再回來時保留搜尋狀態
 const saved = {
@@ -102,8 +102,8 @@ export default function MapPage() {
   return (
     <div className="map-layout">
       <aside className="sidebar">
-        <form className="row" onSubmit={(e) => { e.preventDefault(); setActiveQ(keyword.trim()) }}>
-          <input placeholder="關鍵字，例如 臺北車站" value={keyword} onChange={(e) => setKeyword(e.target.value)} />
+        <form className="search-box" onSubmit={(e) => { e.preventDefault(); setActiveQ(keyword.trim()) }}>
+          <input placeholder="搜尋名稱或地址，例如 臺北車站" value={keyword} onChange={(e) => setKeyword(e.target.value)} />
           <button type="submit" className="primary">搜尋</button>
         </form>
         {activeQ && (
@@ -117,29 +117,31 @@ export default function MapPage() {
           <div className="row wrap">
             <button type="button" onClick={locate}>📍 使用我的位置</button>
             <button type="button" onClick={() => { setActiveQ(''); setKeyword(''); setCenter(TAIPEI_MAIN) }}>臺北車站</button>
-            <label className="inline">半徑
+            <span className="grow" style={{ minWidth: 0 }} />
+            <label className="inline check">
+              <input type="checkbox" checked={openNow} onChange={(e) => setOpenNow(e.target.checked)} /> 目前開放
+            </label>
+          </div>
+          <div className="filter-grid">
+            <label>搜尋半徑
               <select value={radius} disabled={!!activeQ} onChange={(e) => setRadius(Number(e.target.value))}>
                 {RADII.map((r) => <option key={r} value={r}>{fmtDistance(r)}</option>)}
               </select>
             </label>
-          </div>
-          <div className="row wrap">
-            <label className="inline">類別
+            <label>場所類別
               <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
                 <option value="">全部</option>
                 {categories.map((c) => <option key={c.category_id} value={c.category_id}>{c.category_name}</option>)}
               </select>
             </label>
-            <label className="inline">最低評分
+            <label>最低評分
               <select value={minRating} onChange={(e) => setMinRating(e.target.value)}>
                 <option value="">不限</option>
-                {[3, 3.5, 4, 4.5].map((r) => <option key={r} value={r}>{r} 以上</option>)}
+                {[3, 3.5, 4, 4.5].map((r) => <option key={r} value={r}>{r} 星以上</option>)}
               </select>
             </label>
-            <label className="inline check">
-              <input type="checkbox" checked={openNow} onChange={(e) => setOpenNow(e.target.checked)} /> 目前開放
-            </label>
           </div>
+          <div className="filter-label">必備設施</div>
           <div className="chips">
             {amenities.map((a) => (
               <button
@@ -152,34 +154,41 @@ export default function MapPage() {
         </div>
 
         <ErrorBox error={error} />
-        <div className="muted small">
-          {loading ? '搜尋中…' : `共 ${results.length} 間`}
-          {!activeQ && '　點地圖或拖曳地圖可更換搜尋中心'}
+        <div className="result-meta">
+          <strong>{loading ? '搜尋中…' : results.length >= 100 ? (activeQ ? '顯示前 100 間符合的廁所' : '顯示最近的 100 間廁所') : `找到 ${results.length} 間廁所`}</strong>
+          {!activeQ && <span className="muted small">點擊或拖曳地圖可更換中心</span>}
         </div>
         <div className="result-list">
           {results.map((t) => <ToiletCard key={t.toilet_id} t={t} onHover={setHoverId} />)}
-          {!loading && results.length === 0 && !error && <div className="muted">這個範圍內沒有符合條件的廁所。</div>}
+          {!loading && results.length === 0 && !error && <div className="empty">{activeQ ? <>沒有名稱或地址符合「{activeQ}」的廁所。<br />試試其他關鍵字。</> : <>這個範圍內沒有符合條件的廁所。<br />試著放寬篩選條件或加大搜尋半徑。</>}</div>}
         </div>
       </aside>
 
+      <div className="map-wrap">
+      <div className="map-legend">
+        <span><i style={{ background: STATUS_COLOR.Open }} />正常開放</span>
+        <span><i style={{ background: STATUS_COLOR.TemporarilyClosed }} />暫停開放</span>
+        <span><i style={{ background: STATUS_COLOR.PermanentlyClosed }} />永久關閉</span>
+      </div>
       <MapContainer center={saved.center} zoom={saved.zoom} className="main-map">
         <TileLayer url={TILE_URL} attribution={TILE_ATTR} />
         <MapEvents onPick={pick} />
-        <MapController center={center} fitTo={fitTo} />
+        <MapController center={center} fitTo={fitTo} activeQ={activeQ} />
         {!activeQ && (
           <>
-            <Circle center={center} radius={radius} pathOptions={{ color: '#1c7ed6', weight: 1, fillOpacity: 0.05 }} />
-            <CircleMarker center={center} radius={5} pathOptions={{ color: '#d6336c', fillOpacity: 1 }} />
+            <Circle center={center} radius={radius} pathOptions={{ color: '#0b7285', weight: 1.5, dashArray: '6 6', fillColor: '#15aabf', fillOpacity: 0.06 }} />
+            <CircleMarker center={center} radius={6} pathOptions={{ color: '#fff', weight: 2, fillColor: '#e03131', fillOpacity: 1 }} />
           </>
         )}
         {results.map((t) => (
           <CircleMarker
             key={t.toilet_id}
             center={[Number(t.latitude), Number(t.longitude)]}
-            radius={hoverId === t.toilet_id ? 11 : 7}
+            radius={hoverId === t.toilet_id ? 12 : 8}
             pathOptions={{
-              color: hoverId === t.toilet_id ? '#d6336c' : STATUS_COLOR[t.operation_status] || '#1c7ed6',
-              fillOpacity: 0.75, weight: 2,
+              color: '#fff', weight: 2,
+              fillColor: hoverId === t.toilet_id ? '#e03131' : STATUS_COLOR[t.operation_status] || STATUS_COLOR.Open,
+              fillOpacity: 0.95,
             }}
             bubblingMouseEvents={false}
           >
@@ -188,7 +197,7 @@ export default function MapPage() {
                 <Link to={`/toilets/${t.toilet_id}`}><strong>{t.toilet_name}</strong></Link>
                 <div className="small">{t.address}</div>
                 <div className="small">
-                  <Stars value={t.avg_rating} /> {num(t.avg_rating) !== null && `${fmtRating(t.avg_rating)}（${t.review_count}）`}
+                  <Stars value={t.avg_rating} /> {num(t.avg_rating) !== null && `${fmtRating(t.avg_rating)}（${t.review_count} 則）`}
                 </div>
                 <div className="small row wrap">
                   <StatusBadge status={t.operation_status} />
@@ -200,6 +209,7 @@ export default function MapPage() {
           </CircleMarker>
         ))}
       </MapContainer>
+      </div>
     </div>
   )
 }

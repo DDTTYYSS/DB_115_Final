@@ -21,24 +21,24 @@ function TrendChart({ trend }) {
     <svg viewBox={`0 0 ${W} ${H}`} className="chart" role="img" aria-label="近 12 個月評價趨勢">
       {[1, 2, 3, 4, 5].map((r) => (
         <g key={r}>
-          <line x1={L} x2={W - R} y1={yRating(r)} y2={yRating(r)} stroke="#e9ecef" />
-          <text x={W - R + 6} y={yRating(r) + 4} fontSize="11" fill="#d6336c">{r}</text>
+          <line x1={L} x2={W - R} y1={yRating(r)} y2={yRating(r)} stroke="#edf0f3" />
+          <text x={W - R + 6} y={yRating(r) + 4} fontSize="11" fill="#c2410c">{r}</text>
         </g>
       ))}
-      <text x={L - 6} y={yCount(maxCount) + 4} fontSize="11" textAnchor="end" fill="#1c7ed6">{maxCount}</text>
-      <text x={L - 6} y={yCount(0) + 4} fontSize="11" textAnchor="end" fill="#1c7ed6">0</text>
+      <text x={L - 6} y={yCount(maxCount) + 4} fontSize="11" textAnchor="end" fill="#0b7285">{maxCount.toLocaleString()}</text>
+      <text x={L - 6} y={yCount(0) + 4} fontSize="11" textAnchor="end" fill="#0b7285">0</text>
       {trend.map((d, i) => (
         <g key={d.month}>
-          <rect x={x(i) - bw / 2} y={yCount(Number(d.review_count) || 0)} width={bw} height={T + ih - yCount(Number(d.review_count) || 0)} fill="#a5d8ff">
+          <rect x={x(i) - bw / 2} y={yCount(Number(d.review_count) || 0)} width={bw} height={T + ih - yCount(Number(d.review_count) || 0)} fill="#9fd8e2">
             <title>{d.month}：{d.review_count} 則評論，平均 {fmtRating(d.avg_rating)}</title>
           </rect>
           <text x={x(i)} y={H - 14} fontSize="10" textAnchor="middle" fill="#495057">{String(d.month).slice(2)}</text>
         </g>
       ))}
-      {pts.length > 1 && <polyline fill="none" stroke="#d6336c" strokeWidth="2" points={pts.map((p) => `${x(p.i)},${yRating(p.r)}`).join(' ')} />}
-      {pts.map((p) => <circle key={p.i} cx={x(p.i)} cy={yRating(p.r)} r="3.5" fill="#d6336c" />)}
-      <text x={L} y={H - 1} fontSize="11" fill="#1c7ed6">■ 評論數（左軸）</text>
-      <text x={L + 130} y={H - 1} fontSize="11" fill="#d6336c">● 平均評分（右軸）</text>
+      {pts.length > 1 && <polyline fill="none" stroke="#e8590c" strokeWidth="2" points={pts.map((p) => `${x(p.i)},${yRating(p.r)}`).join(' ')} />}
+      {pts.map((p) => <circle key={p.i} cx={x(p.i)} cy={yRating(p.r)} r="3.5" fill="#e8590c" />)}
+      <text x={L} y={H - 1} fontSize="11" fill="#0b7285">■ 評論數（左軸）</text>
+      <text x={L + 130} y={H - 1} fontSize="11" fill="#c2410c">● 平均評分（右軸）</text>
     </svg>
   )
 }
@@ -58,7 +58,7 @@ export default function ManagerStats() {
   const s = data?.summary
   return (
     <div className="page">
-      <div className="row between wrap">
+      <div className="row between wrap page-head">
         <h2>轄下廁所統計</h2>
         <label className="inline">管理單位
           <select value={unitId} onChange={(e) => setUnitId(e.target.value)}>
@@ -68,12 +68,12 @@ export default function ManagerStats() {
         </label>
       </div>
       <ErrorBox error={error} />
-      {!data && !error && '載入中…'}
+      {!data && !error && <div className="empty">統計計算中…</div>}
       {data && (
         <>
           <div className="stat-tiles">
-            <div className="tile"><div className="muted small">廁所數</div><div className="big">{s.toilet_count}</div></div>
-            <div className="tile"><div className="muted small">評論數</div><div className="big">{s.review_count}</div></div>
+            <div className="tile"><div className="muted small">廁所數</div><div className="big">{Number(s.toilet_count).toLocaleString()}</div></div>
+            <div className="tile"><div className="muted small">評論數</div><div className="big">{Number(s.review_count).toLocaleString()}</div></div>
             <div className="tile"><div className="muted small">平均評分</div><div className="big">{fmtRating(s.avg_rating)}</div></div>
             <div className="tile"><div className="muted small">低評分比例（≤ 2 星）</div><div className="big">{fmtPercent(s.low_rating_ratio)}</div></div>
             <div className="tile">
@@ -86,6 +86,7 @@ export default function ManagerStats() {
           <TrendChart trend={data.trend} />
 
           <h3>各廁所表現（平均評分由低到高，最多 50 間）</h3>
+          <div className="table-scroll">
           <table className="data">
             <thead>
               <tr><th>名稱</th><th>平均評分</th><th>近 90 天平均</th><th>變化</th><th>評論數</th><th>低評分比例</th></tr>
@@ -110,6 +111,7 @@ export default function ManagerStats() {
               {(data.toilets || []).length === 0 && <tr><td colSpan={6} className="muted">轄下廁所還沒有評論。</td></tr>}
             </tbody>
           </table>
+          </div>
         </>
       )}
     </div>

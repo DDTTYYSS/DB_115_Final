@@ -21,7 +21,7 @@ export default function Favorites() {
       <h2>我的收藏</h2>
       <ErrorBox error={error} />
       {!list && !error && '載入中…'}
-      {list && list.length === 0 && <div className="muted">還沒有收藏任何廁所。到<Link to="/">地圖</Link>找一間吧。</div>}
+      {list && list.length === 0 && <div className="empty">還沒有收藏任何廁所。到<Link to="/">地圖</Link>找一間吧。</div>}
       {(list || []).map((t) => (
         <ToiletCard key={t.toilet_id} t={t} extra={<div><button className="link danger" onClick={() => remove(t)}>移出收藏</button></div>} />
       ))}

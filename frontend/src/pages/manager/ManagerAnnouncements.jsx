@@ -28,7 +28,7 @@ export default function ManagerAnnouncements() {
   const startEdit = (a) => {
     setEditing(a)
     setForm({ title: a.title, content: a.content, expires_at: toLocalInput(a.expires_at) })
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+    document.querySelector('main')?.scrollTo({ top: 0, behavior: 'smooth' })   // 捲動容器是 <main>
   }
   const payload = () => ({
     title: form.title.trim(),
@@ -93,7 +93,7 @@ export default function ManagerAnnouncements() {
         </div>
       </form>
 
-      {list.length === 0 && <div className="muted">這間廁所還沒有公告。</div>}
+      {list.length === 0 && <div className="empty">這間廁所還沒有公告。</div>}
       {list.map((a) => (
         <div className="card" key={a.announcement_id}>
           <div className="row between wrap">

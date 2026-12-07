@@ -38,7 +38,7 @@ export default function Contributions() {
           <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{label}（{groups[k].length}）</button>
         ))}
       </div>
-      {current.length === 0 && <div className="muted">這裡還沒有東西。</div>}
+      {current.length === 0 && <div className="empty">這裡還沒有東西。</div>}
 
       {tab === 'toilets' && current.map((t) => <ToiletCard key={t.toilet_id} t={t} />)}
 
