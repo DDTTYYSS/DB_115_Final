@@ -100,7 +100,7 @@ npm run dev -- --port 5174     # 需要第二個前端時（展示併行控制�
 | `toilet_amenity` | 約 75,000 | 官方資料的廁所類型與尿布臺數量，加上模擬的使用者回報 |
 | `opening_hours` | 約 325,000 | 官方資料沒有開放時間，依場所類別以規則產生 |
 | `review` | 1,200,000 | 生成 |
-| `user_account`、`favorite`、`photo`、`review_reply`、`toilet_revision`、`report`、`announcement` | 約 6 萬 / 25 萬 / 6 萬 / 4 萬 / 3.7 萬 / 2.2 萬 / 4,600 | 生成 |
+| `user_account`、`favorite`、`photo`、`review_reply`、`toilet_revision`、`report`、`announcement` | 約 6 萬 / 25 萬 / 6 萬 / 4 萬 / 3.7 萬 / 2.2 萬 / 4,800 | 生成 |
 | MongoDB `events` | 400,000 | 生成（搜尋 15 萬、瀏覽 25 萬） |
 
 官方資料來源：[全國公廁建檔資料](https://data.gov.tw/dataset/30794)（環境部環境管理署，政府資料開放授權條款第 1 版）。
