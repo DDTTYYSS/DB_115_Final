@@ -27,9 +27,14 @@ function MapEvents({ onPick }) {
 }
 
 // 中心點改變（使用我的位置、點地圖）時移動畫面；關鍵字模式則縮放到涵蓋全部結果
-function MapController({ center, fitTo }) {
+function MapController({ center, fitTo, activeQ }) {
   const map = useMap()
-  useEffect(() => { map.panTo(center) }, [center, map])
+  const prevQ = useRef(activeQ)
+  useEffect(() => {
+    if (activeQ) { prevQ.current = activeQ; return }
+    // 離開關鍵字模式時，畫面要回到搜尋中心（即使中心點沒有變）
+    if (prevQ.current) { prevQ.current = ''; map.setView(center, 16) } else map.panTo(center)
+  }, [center, activeQ, map])
   useEffect(() => {
     if (fitTo && fitTo.length > 0) map.fitBounds(fitTo, { padding: [40, 40], maxZoom: 17 })
   }, [fitTo, map])
