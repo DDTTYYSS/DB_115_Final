@@ -12,6 +12,16 @@ export function ErrorBox({ error }) {
   return <div className="banner error">{typeof error === 'string' ? error : error.detail || error.message}</div>
 }
 
+// 畫面下方短暫出現的提示；直接掛在 body 上，觸發它的元件被移除後仍會顯示
+export function toast(message, ms = 5000) {
+  const el = document.createElement('div')
+  el.className = 'toast'
+  el.setAttribute('role', 'status')
+  el.textContent = message
+  document.body.appendChild(el)
+  setTimeout(() => el.remove(), ms)
+}
+
 export function Stars({ value }) {
   const n = num(value)
   if (n === null) return <span className="muted">尚無評分</span>
@@ -65,21 +75,25 @@ export function ReportButton({ targetType, targetId, label = '檢舉', onHidden 
   const [busy, setBusy] = useState(false)
   if (!account) return null
 
+  const close = () => { setOpen(false); setDone(null); setReason(''); setError('') }
   const submit = async (e) => {
     e.preventDefault()
     setBusy(true)
     setError('')
     try {
       const r = await api.report({ target_type: targetType, target_id: targetId, reason })
-      setDone(r)
-      if (r.target_hidden && onHidden) onHidden()
+      if (r.target_hidden) {
+        // 被隱藏的內容會立刻從畫面移除（連同這個按鈕），所以改用不依附元件的提示
+        toast(`已收到檢舉（累積 ${r.report_count} 筆）。此內容已達檢舉門檻，系統已自動隱藏。`)
+        close()
+        onHidden?.()
+      } else setDone(r)
     } catch (err) {
       setError(err.status === 409 ? err.detail || '你已經檢舉過這個項目' : err.detail)
     } finally {
       setBusy(false)
     }
   }
-  const close = () => { setOpen(false); setDone(null); setReason(''); setError('') }
 
   return (
     <>
