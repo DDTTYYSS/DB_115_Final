@@ -28,7 +28,7 @@ SELECT d.city_name, d.district_name,
        round(dr.avg_rating, 2)                          AS avg_rating,
        round(dr.low_rating_ratio, 3)                    AS low_rating_ratio,
        dr.review_count,
-       rank() OVER (PARTITION BY d.city_name ORDER BY dr.avg_rating DESC) AS rank_in_city
+       rank() OVER (PARTITION BY d.city_name ORDER BY dr.avg_rating DESC NULLS LAST) AS rank_in_city
 FROM toilet_stats s
 JOIN district d USING (district_id)
 LEFT JOIN district_rating dr USING (district_id)
