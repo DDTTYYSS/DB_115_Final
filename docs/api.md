@@ -94,7 +94,7 @@
 | Method | Path | 說明 |
 |---|---|---|
 | GET | `/toilets` | 搜尋，見下 |
-| GET | `/toilets/{id}` | `ToiletDetail`；`Hidden` 的廁所回 `404`（Manager 自己轄下除外） |
+| GET | `/toilets/{id}` | `ToiletDetail`；`Hidden` 的廁所回 `404`（Manager 自己轄下除外）。會寫一筆 `view` 事件；帶 `?track=false` 時不寫（前端背景自動更新用） |
 | POST 🔒 | `/toilets` | 新增，立即公開 |
 | GET | `/toilets/{id}/reviews?limit=20&offset=0` | `Review[]`，新到舊，只含 `Active`；`limit` 上限 100 |
 | GET | `/toilets/{id}/photos` | `Photo[]`，只含 `Active` |

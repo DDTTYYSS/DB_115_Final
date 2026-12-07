@@ -116,7 +116,8 @@ def search_toilets(lat: float | None = None, lng: float | None = None, radius: f
 # ---------------------------------------------------------------- 詳細頁
 
 @router.get("/toilets/{toilet_id}")
-def get_toilet(toilet_id: int, account_id: int | None = Depends(optional_account)):
+def get_toilet(toilet_id: int, track: bool = True,
+               account_id: int | None = Depends(optional_account)):
     with tx() as conn:
         toilet = conn.execute(
             f"""
@@ -199,7 +200,8 @@ def get_toilet(toilet_id: int, account_id: int | None = Depends(optional_account
             ).fetchone()
             toilet["my_review"] = review_obj(mine) if mine else None
 
-    log_event("view", account_id, toilet_id=toilet_id)
+    if track:        # 前端背景自動更新時帶 track=false，不算一次瀏覽
+        log_event("view", account_id, toilet_id=toilet_id)
     return toilet
 
 
