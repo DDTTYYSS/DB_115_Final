@@ -65,6 +65,7 @@
 | 情境 | 做法 | 實測結果 |
 |---|---|---|
 | 兩個單位同時認領同一間廁所 | 直接 `INSERT`，由 partial unique index `uq_management_active` 保證只有一筆 Active；捕捉 unique violation 回 409 | 201 + 409，資料庫只有一筆 Active |
+| 認領與直接編輯同時發生 | 認領與解除管理在同一個 transaction 中讓 `toilet.version` 加 1（先鎖廁所、再動管理關係）；直接編輯更新廁所後再確認一次編輯模式 | 認領尚未 commit 時送出的直接編輯等待後得到 409，資料不變；同時認領與解除管理不會 deadlock |
 | 兩人同時編輯同一間廁所 | 樂觀鎖：`UPDATE toilet SET ..., version = version + 1 WHERE toilet_id = ? AND version = ?`，影響 0 列回 409 | 201 + 409，`version` 只加 1 |
 | 兩個 Manager 同時審核同一筆建議 | `SELECT ... FOR UPDATE` 鎖住 revision 並確認仍為 Pending，再鎖 toilet、套用、更新狀態，全部在同一個 transaction | 200 + 409，只套用一次 |
 | 多人同時檢舉同一目標 | 先 `SELECT ... FOR UPDATE` 鎖住目標，再新增檢舉並計數；達門檻時隱藏目標並將檢舉標為 Resolved | 計數依序為 1、2、3，恰好第三筆觸發隱藏 |

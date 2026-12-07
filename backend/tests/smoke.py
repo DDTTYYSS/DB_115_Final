@@ -9,6 +9,7 @@ import base64
 import os
 import sys
 import threading
+import time
 from pathlib import Path
 
 import httpx
@@ -297,6 +298,35 @@ def main() -> None:
     expect("一般使用者呼叫 manager API", call("GET", "/manager/toilets", tok["u1"]), 403)
     expect("認領：不屬於該單位", call("POST", "/manager/claims", tok["m1"], json={"toilet_id": tid, "unit_id": unit["B"]}), 403)
     expect("認領：廁所不存在", call("POST", "/manager/claims", tok["m1"], json={"toilet_id": 999999999, "unit_id": unit["A"]}), 404)
+    # 認領與直接修改交錯：先開一個尚未 commit 的「認領」transaction（已加版本號、已新增管理關係），
+    # 此時送出的直接修改看不到這筆認領，會等在廁所的列鎖上；認領 commit 後它必須得到 409。
+    before = call("GET", f"/toilets/{tid}", tok["u1"]).json()
+    with db() as conn:
+        n_rev = conn.execute("SELECT count(*) AS n FROM toilet_revision WHERE toilet_id = %s", (tid,)).fetchone()["n"]
+    held = psycopg.connect(DATABASE_URL, row_factory=dict_row)
+    held.execute("UPDATE toilet SET version = version + 1 WHERE toilet_id = %s", (tid,))
+    mid = held.execute("INSERT INTO toilet_management (toilet_id, unit_id) VALUES (%s, %s) RETURNING management_id",
+                       (tid, unit["A"])).fetchone()["management_id"]
+    box: list = []
+    th = threading.Thread(target=lambda: box.append(call("POST", f"/toilets/{tid}/revisions", tok["u1"], json={
+        "version": before["version"], "changes": [{"field_name": "description", "new_value": "認領當下送出的直接修改"}]})))
+    th.start()
+    try:
+        time.sleep(0.8)
+        check("直接修改等待認領的 transaction", th.is_alive())
+        held.commit()
+    finally:
+        held.close()
+        th.join()
+    expect("認領 commit 後，交錯的直接修改被擋下", box[0], 409)
+    after = call("GET", f"/toilets/{tid}", tok["u1"]).json()
+    with db() as conn:
+        n_rev2 = conn.execute("SELECT count(*) AS n FROM toilet_revision WHERE toilet_id = %s", (tid,)).fetchone()["n"]
+        conn.execute("DELETE FROM toilet_management WHERE management_id = %s", (mid,))     # 復原成未認領
+    check("被擋下的修改沒有寫入資料", after["description"] == before["description"] and n_rev2 == n_rev
+          and after["version"] == before["version"] + 1, after)
+
+    v_before = call("GET", f"/toilets/{tid}", tok["u1"]).json()["version"]
     out = race("兩個管理單位同時認領同一間廁所", [
         lambda c: c.post("/manager/claims", headers=auth(tok["m1"]), json={"toilet_id": tid, "unit_id": unit["A"]}),
         lambda c: c.post("/manager/claims", headers=auth(tok["m3"]), json={"toilet_id": tid, "unit_id": unit["B"]}),
@@ -306,6 +336,10 @@ def main() -> None:
     check("資料庫只有一筆 Active 管理關係", len(active) == 1, active)
     owner = "m1" if active[0]["unit_id"] == unit["A"] else "m3"       # 贏得認領的 Manager
     other = "m3" if owner == "m1" else "m1"
+    # 認領會讓版本號加 1（失敗的一方已 rollback）：認領前載入的表單再送出直接修改會被擋下
+    check("認領後 version 只 +1", call("GET", f"/toilets/{tid}", tok["u1"]).json()["version"] == v_before + 1)
+    expect("認領前的 version 不能再直接修改", call("POST", f"/toilets/{tid}/revisions", tok[owner],
+           json={"version": v_before, "changes": [{"field_name": "description", "new_value": "過期的表單"}]}), 409)
     expect("已被認領再認領", call("POST", "/manager/claims", tok[other], json={"toilet_id": tid, "unit_id": unit["B" if other == "m3" else "A"]}), 409)
     d = call("GET", f"/toilets/{tid}", tok[owner]).json()
     check("詳細頁顯示管理單位與 can_manage", d["is_claimed"] and d["management"]["unit_id"] == active[0]["unit_id"] and d["can_manage"]
@@ -476,11 +510,37 @@ def main() -> None:
     expect("被隱藏的廁所：轄下 Manager 仍可看", call("GET", f"/toilets/{tid}", tok[owner]), 200)
     check("被隱藏的廁所不出現在搜尋", call("GET", "/toilets", params={"lat": LAT, "lng": LNG, "radius": 200}).json()["items"] == [])
     expect("解除管理：非管理者", call("DELETE", f"/manager/claims/{tid}", tok[other]), 404)
+    v_before = call("GET", f"/toilets/{tid}", tok[owner]).json()["version"]
     expect("DELETE /manager/claims", call("DELETE", f"/manager/claims/{tid}", tok[owner]), 204)
+    with db() as conn:
+        check("解除管理後 version +1", conn.execute("SELECT version FROM toilet WHERE toilet_id = %s", (tid,)).fetchone()["version"] == v_before + 1)
     with db() as conn:
         rows = conn.execute("SELECT management_status, ended_at FROM toilet_management WHERE toilet_id = %s", (tid,)).fetchall()
     check("管理關係改為 Ended 並保留歷史", len(rows) == 1 and rows[0]["management_status"] == "Ended" and rows[0]["ended_at"], rows)
     expect("解除後可由另一單位認領", call("POST", "/manager/claims", tok[other], json={"toilet_id": tid, "unit_id": unit["B" if other == "m3" else "A"]}), 201)
+    # 認領與解除管理同時發生：兩者都先鎖廁所、再動管理關係，不會 deadlock。
+    # 結果只會是「先解除、再認領成功」或「認領先到而被擋下」，不應出現 500。
+    barrier = threading.Barrier(2)
+    res: dict = {}
+
+    def fire(key, method, path, token, **kw):
+        barrier.wait()
+        res[key] = call(method, path, token, **kw)
+
+    ts = [threading.Thread(target=fire, args=("release", "DELETE", f"/manager/claims/{tid}", tok[other])),
+          threading.Thread(target=fire, args=("claim", "POST", "/manager/claims", tok[owner]),
+                           kwargs={"json": {"toilet_id": tid, "unit_id": unit["A" if owner == "m1" else "B"]}})]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    check("認領與解除管理同時發生不會 deadlock",
+          res["release"].status_code == 204 and res["claim"].status_code in (201, 409),
+          {k: v.status_code for k, v in res.items()})
+    with db() as conn:
+        n_active = conn.execute("SELECT count(*) AS n FROM toilet_management WHERE toilet_id = %s AND management_status = 'Active'",
+                                (tid,)).fetchone()["n"]
+    check("同時認領與解除後的管理關係一致", n_active == (1 if res["claim"].status_code == 201 else 0), n_active)
 
     print("== MongoDB 行為紀錄")
     try:
