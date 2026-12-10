@@ -26,12 +26,13 @@
   - 桌面 1280 × 720 與手機 390 × 844 檢查；手機無頁面水平溢出。
   - 鍵盤 Tab 焦點有可見的 3px 外框；管理頁維護、公告與解除管理按鈕有清楚邊界。
 - 已在 `backend/tests/smoke.py` 補上附近／關鍵字搜尋、不同帳號／未登入、取消收藏後狀態的回歸檢查。
-- 真實 PostgreSQL／MongoDB 整合測試尚未執行：目前 Docker socket 不可用；嘗試獨立暫存 PostgreSQL 亦因系統禁止 shared memory 而無法啟動。
-  資料庫可用後，啟動後端並在 `backend/` 執行 `.venv/bin/python tests/smoke.py`。
+- 2026-12-10 補跑真實 PostgreSQL／MongoDB 整合測試：**209 / 209 通過**。
+  使用專案資料庫（PostgreSQL 本機埠 15433）及真正的 FastAPI 服務，包含新增的收藏搜尋回歸檢查、權限、併行控制、交易與 MongoDB 行為紀錄。
+  本次只對測試程序移除代理環境變數後執行 `.venv/bin/python tests/smoke.py`，避免環境中的 SOCKS 代理要求額外的 `socksio` 套件；未變更系統代理或應用程式依賴。
 
 ## GitHub 追蹤
 
 - [#1 首頁搜尋結果直接加入／取消收藏](https://github.com/DDTTYYSS/DB_115_Final/issues/1)
 - [#2 改善按鈕辨識度與互動狀態](https://github.com/DDTTYYSS/DB_115_Final/issues/2)
 
-兩項修正實作完成；正式資料庫整合驗證待補。
+兩項修正及正式資料庫整合驗證完成；[PR #3](https://github.com/DDTTYYSS/DB_115_Final/pull/3) 已合併至 `main`。
