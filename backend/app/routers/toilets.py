@@ -38,7 +38,7 @@ def search_toilets(lat: float | None = None, lng: float | None = None, radius: f
         raise HTTPException(400, "amenity_ids 格式錯誤")
 
     conds = ["t.visibility_status = 'Public'"]
-    params: dict = {"limit": limit}
+    params: dict = {"limit": limit, "account_id": account_id}
     filters: dict = {}
     if q:
         # ILIKE '%q%' 由 pg_trgm 的 GIN index 支援
@@ -68,6 +68,12 @@ def search_toilets(lat: float | None = None, lng: float | None = None, radius: f
         rating_cond = "rs.avg_rating >= %(min_rating)s"
         params["min_rating"] = filters["min_rating"] = min_rating
     where = " AND ".join(conds)
+    # 收藏狀態隨搜尋結果一次取得，使用既有 favorite 複合主鍵查詢。
+    # 未登入時 account_id 為 NULL，EXISTS 自然為 false。
+    summary_select = SUMMARY_SELECT + """, EXISTS (
+        SELECT 1 FROM favorite f
+        WHERE f.toilet_id = t.toilet_id AND f.account_id = %(account_id)s::bigint
+    ) AS is_favorite"""
 
     if nearby:
         # Bounding box 先用 idx_toilet_geo 篩出候選（參數轉 numeric 才吃得到 index），
@@ -89,7 +95,7 @@ def search_toilets(lat: float | None = None, lng: float | None = None, radius: f
               AND t.longitude BETWEEN %(lng_min)s::numeric AND %(lng_max)s::numeric
               AND {where}
         )
-        {SUMMARY_SELECT}, ROUND(t.dist)::int AS distance_m
+        {summary_select}, ROUND(t.dist)::int AS distance_m
         FROM cand t
         {SUMMARY_JOINS}
         WHERE t.dist <= %(radius)s {'AND ' + rating_cond if rating_cond else ''}
@@ -98,7 +104,7 @@ def search_toilets(lat: float | None = None, lng: float | None = None, radius: f
         """
     else:
         sql = f"""
-        {SUMMARY_SELECT}
+        {summary_select}
         FROM toilet t
         {SUMMARY_JOINS}
         WHERE {where} {'AND ' + rating_cond if rating_cond else ''}

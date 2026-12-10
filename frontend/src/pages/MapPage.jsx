@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Circle, CircleMarker, MapContainer, Popup, TileLayer, useMap, useMapEvents } from 'react-leaflet'
 import { api } from '../api'
-import { useMeta } from '../context'
-import { ErrorBox, Stars, StatusBadge, ToiletCard } from '../components/common'
+import { useAuth, useMeta } from '../context'
+import { ErrorBox, FavoriteButton, Stars, StatusBadge, ToiletCard } from '../components/common'
 import { TILE_ATTR, TILE_URL } from '../components/ToiletFields'
 import { fmtDistance, fmtRating, num } from '../util'
 
@@ -42,6 +42,8 @@ function MapController({ center, fitTo, activeQ }) {
 }
 
 export default function MapPage() {
+  const { account, ready } = useAuth()
+  const accountId = account?.account_id ?? null
   const { categories, amenities } = useMeta()
   const [center, setCenter] = useState(saved.center)
   const [radius, setRadius] = useState(saved.radius)
@@ -56,11 +58,28 @@ export default function MapPage() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [hoverId, setHoverId] = useState(null)
+  const [resultsAccountId, setResultsAccountId] = useState(null)
+  const [favoriteOverrides, setFavoriteOverrides] = useState({ accountId: null, values: {} })
+  const [favoriteBusy, setFavoriteBusy] = useState(new Set())
+  const [favoriteError, setFavoriteError] = useState('')
+  const favoritePending = useRef(new Set())
+  const favoriteGeneration = useRef(0)
+  const currentAccount = useRef(accountId)
+  currentAccount.current = accountId
   const seq = useRef(0)
 
   Object.assign(saved, { center, radius, categoryId, amenityIds, openNow, minRating, keyword, activeQ })
 
   useEffect(() => {
+    favoriteGeneration.current += 1
+    favoritePending.current = new Set()
+    setFavoriteBusy(new Set())
+    setFavoriteOverrides({ accountId, values: {} })
+    setFavoriteError('')
+  }, [accountId])
+
+  useEffect(() => {
+    if (!ready) return
     const mine = ++seq.current
     const timer = setTimeout(async () => {
       setLoading(true)
@@ -77,6 +96,7 @@ export default function MapPage() {
         const list = await api.searchToilets(query)
         if (mine !== seq.current) return
         setResults(list)
+        setResultsAccountId(accountId)
         setFitTo(activeQ ? list.map((t) => [Number(t.latitude), Number(t.longitude)]) : null)
       } catch (e) {
         if (mine !== seq.current) return
@@ -86,8 +106,56 @@ export default function MapPage() {
         if (mine === seq.current) setLoading(false)
       }
     }, 250)
-    return () => clearTimeout(timer)
-  }, [center, radius, categoryId, amenityIds, openNow, minRating, activeQ])
+    return () => {
+      clearTimeout(timer)
+      if (seq.current === mine) seq.current += 1
+    }
+  }, [center, radius, categoryId, amenityIds, openNow, minRating, activeQ, accountId, ready])
+
+  const isFavorite = (toilet) => {
+    if (accountId === null) return false
+    if (favoriteOverrides.accountId === accountId && Object.hasOwn(favoriteOverrides.values, toilet.toilet_id)) {
+      return favoriteOverrides.values[toilet.toilet_id]
+    }
+    return resultsAccountId === accountId && !!toilet.is_favorite
+  }
+  const toggleFavorite = async (toilet) => {
+    const id = toilet.toilet_id
+    if (!account || favoritePending.current.has(id)) return
+    const generation = favoriteGeneration.current
+    const selected = isFavorite(toilet)
+    favoritePending.current.add(id)
+    setFavoriteBusy(new Set(favoritePending.current))
+    setFavoriteError('')
+    try {
+      if (selected) await api.removeFavorite(id)
+      else await api.addFavorite(id)
+      if (currentAccount.current !== accountId || favoriteGeneration.current !== generation) return
+      // 搜尋可能還在途中；保留已確認的修改，避免舊搜尋結果覆蓋新收藏狀態。
+      setFavoriteOverrides((current) => ({
+        accountId,
+        values: { ...(current.accountId === accountId ? current.values : {}), [id]: !selected },
+      }))
+    } catch (e) {
+      if (currentAccount.current === accountId && favoriteGeneration.current === generation) {
+        setFavoriteError(e.detail || '收藏操作失敗，請稍後再試')
+      }
+    } finally {
+      if (currentAccount.current === accountId && favoriteGeneration.current === generation) {
+        favoritePending.current.delete(id)
+        setFavoriteBusy(new Set(favoritePending.current))
+      }
+    }
+  }
+  const favoriteButton = (toilet) => (
+    <FavoriteButton
+      toilet={toilet}
+      selected={isFavorite(toilet)}
+      busy={favoriteBusy.has(toilet.toilet_id)}
+      disabled={!ready || (!!account && resultsAccountId !== accountId)}
+      onToggle={() => toggleFavorite(toilet)}
+    />
+  )
 
   const locate = () => {
     if (!navigator.geolocation) return setError('此瀏覽器不支援定位')
@@ -147,6 +215,7 @@ export default function MapPage() {
               <button
                 type="button" key={a.amenity_id}
                 className={`chip ${amenityIds.includes(a.amenity_id) ? 'on' : ''}`}
+                aria-pressed={amenityIds.includes(a.amenity_id)}
                 onClick={() => toggleAmenity(a.amenity_id)}
               >{a.amenity_name}</button>
             ))}
@@ -154,12 +223,20 @@ export default function MapPage() {
         </div>
 
         <ErrorBox error={error} />
+        <ErrorBox error={favoriteError} />
         <div className="result-meta">
           <strong>{loading ? '搜尋中…' : results.length >= 100 ? (activeQ ? '顯示前 100 間符合的廁所' : '顯示最近的 100 間廁所') : `找到 ${results.length} 間廁所`}</strong>
           {!activeQ && <span className="muted small">點擊或拖曳地圖可更換中心</span>}
         </div>
         <div className="result-list">
-          {results.map((t) => <ToiletCard key={t.toilet_id} t={t} onHover={setHoverId} />)}
+          {results.map((t) => (
+            <ToiletCard key={t.toilet_id} t={t} onHover={setHoverId} extra={
+              <div className="card-actions">
+                {favoriteButton(t)}
+                <Link className="button" to={`/toilets/${t.toilet_id}`}>查看詳情 <span aria-hidden="true">→</span></Link>
+              </div>
+            } />
+          ))}
           {!loading && results.length === 0 && !error && <div className="empty">{activeQ ? <>沒有名稱或地址符合「{activeQ}」的廁所。<br />試試其他關鍵字。</> : <>這個範圍內沒有符合條件的廁所。<br />試著放寬篩選條件或加大搜尋半徑。</>}</div>}
         </div>
       </aside>
@@ -203,6 +280,10 @@ export default function MapPage() {
                   <StatusBadge status={t.operation_status} />
                   {t.official_grade && <span className="badge grade">{t.official_grade}</span>}
                   {t.distance_m != null && <span>{fmtDistance(t.distance_m)}</span>}
+                </div>
+                <div className="popup-actions">
+                  {favoriteButton(t)}
+                  <Link className="button" to={`/toilets/${t.toilet_id}`}>查看詳情</Link>
                 </div>
               </div>
             </Popup>

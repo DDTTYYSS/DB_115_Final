@@ -291,8 +291,15 @@ def main() -> None:
     expect("PUT favorite 不存在的廁所", call("PUT", "/favorites/999999999", tok["u2"]), 404)
     data = expect("GET /me/favorites", call("GET", "/me/favorites", tok["u2"]), 200)
     check("收藏清單與 is_favorite", [i["toilet_id"] for i in data["items"]] == [tid] and call("GET", f"/toilets/{tid}", tok["u2"]).json()["is_favorite"], data)
+    for mode, query in [("附近", {"lat": LAT, "lng": LNG, "radius": 200}), ("關鍵字", {"q": PREFIX})]:
+        for who, token, selected in [("本人", tok["u2"], True), ("其他帳號", tok["u3"], False), ("未登入", None, False)]:
+            rows = call("GET", "/toilets", token, params=query).json()["items"]
+            found = next((t for t in rows if t["toilet_id"] == tid), None)
+            check(f"{mode}搜尋收藏狀態（{who}）", found is not None and found.get("is_favorite") is selected, found)
     expect("DELETE favorite", call("DELETE", f"/favorites/{tid}", tok["u2"]), 204)
     check("移出後清單為空", call("GET", "/me/favorites", tok["u2"]).json()["items"] == [])
+    rows = call("GET", "/toilets", tok["u2"], params={"q": PREFIX}).json()["items"]
+    check("取消收藏後搜尋狀態更新", any(t["toilet_id"] == tid and t.get("is_favorite") is False for t in rows), rows)
 
     print("== 認領")
     expect("一般使用者呼叫 manager API", call("GET", "/manager/toilets", tok["u1"]), 403)
