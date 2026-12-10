@@ -116,6 +116,9 @@
 
 只回 `visibility_status = Public`。每次呼叫寫一筆 `search` 事件到 MongoDB。
 
+每筆搜尋結果另含 `is_favorite: boolean`，表示目前登入帳號是否已收藏此廁所；未登入時為 `false`。
+附近與關鍵字搜尋皆提供此欄位，首頁列表與地圖 popup 使用既有收藏 API 直接切換收藏。
+
 **`POST /toilets` body**
 ```jsonc
 { "toilet_name": "...", "address": "...", "latitude": 25.04, "longitude": 121.53,

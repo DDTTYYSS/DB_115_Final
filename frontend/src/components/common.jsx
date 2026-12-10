@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { api } from '../api'
 import { useAuth, useMeta } from '../context'
 import {
@@ -48,6 +48,37 @@ export function StarInput({ value, onChange }) {
 
 export function StatusBadge({ status }) {
   return <span className={`badge op-${status}`}>{OPERATION_LABEL[status] || status}</span>
+}
+
+// 同一地點在首頁列表與地圖 popup 共用由父元件管理的狀態與送出鎖。
+export function FavoriteButton({ toilet, selected, busy = false, disabled = false, onToggle }) {
+  const { account } = useAuth()
+  const navigate = useNavigate()
+  const location = useLocation()
+  const label = selected ? '取消收藏' : '收藏'
+  const toggle = (event) => {
+    event.stopPropagation()
+    if (!account) {
+      navigate('/login', { state: { from: location.pathname + location.search } })
+      return
+    }
+    onToggle()
+  }
+  return (
+    <button
+      type="button"
+      className={`favorite-button ${selected ? 'fav-on' : ''}`}
+      aria-label={`${label}：${toilet.toilet_name}`}
+      aria-pressed={!!selected}
+      aria-busy={busy}
+      title={!account ? '登入後即可收藏' : `${label}此地點`}
+      disabled={disabled || busy}
+      onClick={toggle}
+    >
+      <span aria-hidden="true">{selected ? '★' : '☆'}</span>
+      {busy ? '處理中…' : selected ? '已收藏' : '收藏'}
+    </button>
+  )
 }
 
 export function Modal({ title, onClose, children }) {

@@ -69,11 +69,11 @@ export default function ManagerToilets() {
                   <td>{fmtRating(t.avg_rating)}</td>
                   <td>{t.review_count}</td>
                   <td>{t.pending_revisions > 0 ? <Link to="/manager/revisions" className="badge warn">{t.pending_revisions}</Link> : 0}</td>
-                  <td className="nowrap">
-                    <Link to={`/toilets/${t.toilet_id}/edit`}>維護</Link>{'　'}
-                    <Link to={`/manager/toilets/${t.toilet_id}/announcements`}>公告</Link>{'　'}
+                  <td><div className="row wrap manager-actions">
+                    <Link className="button" to={`/toilets/${t.toilet_id}/edit`}>維護</Link>
+                    <Link className="button" to={`/manager/toilets/${t.toilet_id}/announcements`}>公告</Link>
                     <button className="link danger" onClick={() => release(t)}>解除管理</button>
-                  </td>
+                  </div></td>
                 </tr>
               ))}
               {list.length === 0 && <tr><td colSpan={7} className="muted">沒有符合條件的廁所。</td></tr>}
