@@ -25,4 +25,5 @@
   \item \textbf{修改紀錄採 master–detail}。把一次修改的所有欄位存成單一 JSON 比較省事，但資料庫難以對個別欄位查詢與統計。我們選擇每個欄位一筆 TOILET\_REVISION\_ITEM。不過 \code{old_value} 與 \code{new_value} 以文字保存各種型別的值，資料庫無法檢查其型別，這部分由後端在寫入前依 \code{field_name} 驗證。
   \item \textbf{REPORT 使用五個 nullable foreign key}。另一種做法是 \code{target_type} 加 \code{target_id} 的多型設計，只需要兩個欄位，但資料庫無法為它建立 foreign key。我們選擇五個欄位加上 \code{CHECK}，以保留 referential integrity；代價是新增一種可檢舉的對象時需要加欄位。
   \item \textbf{\code{version} 是為了併行控制而加的欄位}，不描述廁所本身，但它完全相依於 \code{toilet_id}，不影響正規型式。
+  \item \textbf{沿用官方資料的粒度}。官方資料以「一個地點的一種廁間」為一筆（第~\ref{sec:data} 節），我們沿用這個粒度，所以同一個地點的男廁、女廁、無障礙廁所是不同的 TOILET。代價是地圖上同一個地點會有重疊的點、同一地點的評論與照片分散在數筆廁所上，Manager 也要逐筆認領。替代設計是 SITE 1:N RESTROOM：地點為 SITE，各廁間為 RESTROOM，評論、管理關係與開放時間掛在 SITE。本期沒有採用，因為這需要重寫匯入程式，以及所有參照 TOILET 的資料表與查詢。
 \end{enumerate}

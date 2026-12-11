@@ -108,7 +108,7 @@
 | 參數 | 說明 |
 |---|---|
 | `lat` `lng` `radius` | 中心與半徑（公尺，預設 500，上限 5000）；結果依距離排序 |
-| `q` | 關鍵字，比對名稱與地址；只給 `q` 不給座標時為全域搜尋，結果沒有 `distance_m` |
+| `q` | 關鍵字，比對名稱與地址（部分比對、不分大小寫、「台」與「臺」視為相同；`%`、`_` 照字面比對）；只給 `q` 不給座標時為全域搜尋，結果沒有 `distance_m` |
 | `category_id` | 類別 |
 | `amenity_ids` | 逗號分隔，須全部為 `Available` |
 | `open_now` | `true` 時只回目前開放中（`operation_status = Open` 且符合開放時間，以 Asia/Taipei 計） |
@@ -143,10 +143,10 @@
 
 | Method | Path | Body | 說明 |
 |---|---|---|---|
-| PUT 🔒 | `/toilets/{id}/review` | `{rating, content}` | 新增或更新自己的評論（每人每間一則），回 `Review` |
-| DELETE 🔒 | `/toilets/{id}/review` | | 軟刪除自己的評論，`204` |
+| PUT 🔒 | `/toilets/{id}/review` | `{rating, content}` | 新增或更新自己的評論（每人每間一則），回 `Review`；評論已因檢舉被隱藏時 `409` |
+| DELETE 🔒 | `/toilets/{id}/review` | | 軟刪除自己的評論，`204`；已因檢舉被隱藏時 `409` |
 | POST 🔒 | `/toilets/{id}/photos` | multipart：`file`、`caption` | 回 `201 Photo` |
-| DELETE 🔒 | `/photos/{id}` | | 軟刪除自己的照片，`204` |
+| DELETE 🔒 | `/photos/{id}` | | 軟刪除自己的照片，`204`；已因檢舉被隱藏時 `409` |
 | GET 🔒 | `/me/favorites` | | `ToiletSummary[]` |
 | PUT 🔒 | `/favorites/{toilet_id}` | | 加入收藏，`204`（重複不報錯） |
 | DELETE 🔒 | `/favorites/{toilet_id}` | | 移出收藏，`204` |
@@ -171,8 +171,8 @@
 | GET | `/manager/revisions?status=Pending` | | 轄下廁所的 `Revision[]`；`status` 為 `Pending` / `Applied` / `Rejected` |
 | POST | `/manager/revisions/{id}/approve` | `{decision_note?}` | 核准並套用；非 `Pending` 回 `409` |
 | POST | `/manager/revisions/{id}/reject` | `{decision_note?}` | 拒絕；非 `Pending` 回 `409` |
-| PUT | `/manager/reviews/{review_id}/reply` | `{content}` | 新增或更新回覆 |
-| DELETE | `/manager/reviews/{review_id}/reply` | | 軟刪除回覆，`204` |
+| PUT | `/manager/reviews/{review_id}/reply` | `{content}` | 新增或更新回覆；回覆已因檢舉被隱藏時 `409` |
+| DELETE | `/manager/reviews/{review_id}/reply` | | 軟刪除回覆，`204`；已因檢舉被隱藏時 `409` |
 | GET | `/manager/toilets/{id}/announcements` | | 該廁所全部公告（含 Draft、Archived） |
 | POST | `/manager/toilets/{id}/announcements` | `{title, content, announcement_status, expires_at?}` | `announcement_status` 為 `Draft` 或 `Published` |
 | PATCH | `/manager/announcements/{id}` | 上列欄位任意子集 | 只更新有出現在 body 的欄位；`expires_at: null` 為清除期限；改為 `Archived` 即下架；已發布過的公告改回 `Draft` 回 `400`（`ck_announcement_published_pair`） |

@@ -62,23 +62,24 @@ ROLLBACK;
 DEALLOCATE nearby;
 
 -- =====================================================================
-\echo '===== E2 關鍵字搜尋（trigram GIN index）====='
+\echo '===== E2 關鍵字搜尋（trigram GIN index，運算式為 toilet_search_text）====='
 -- =====================================================================
+-- 後端的條件是 toilet_search_text(name, address) ILIKE search_pattern(q)；
+-- search_pattern 會把「台」換成「臺」，所以「台北車站」與「臺北車站」送進資料庫的 pattern 相同。
 \echo '--- E2-a 四個字的關鍵字，有 trigram index'
 EXPLAIN (ANALYZE, COSTS OFF)
-SELECT toilet_id FROM toilet WHERE toilet_name ILIKE '%臺北車站%' OR address ILIKE '%臺北車站%';
+SELECT toilet_id FROM toilet WHERE toilet_search_text(toilet_name, address) ILIKE '%臺北車站%';
 
 \echo '--- E2-b 同一查詢，沒有 trigram index'
 BEGIN;
-DROP INDEX idx_toilet_name_trgm;
-DROP INDEX idx_toilet_address_trgm;
+DROP INDEX idx_toilet_search_trgm;
 EXPLAIN (ANALYZE, COSTS OFF)
-SELECT toilet_id FROM toilet WHERE toilet_name ILIKE '%臺北車站%' OR address ILIKE '%臺北車站%';
+SELECT toilet_id FROM toilet WHERE toilet_search_text(toilet_name, address) ILIKE '%臺北車站%';
 ROLLBACK;
 
 \echo '--- E2-c 兩個字的關鍵字：湊不出 trigram，索引幫不上忙，planner 選循序掃描'
 EXPLAIN (ANALYZE, COSTS OFF)
-SELECT toilet_id FROM toilet WHERE toilet_name ILIKE '%捷運%' OR address ILIKE '%捷運%';
+SELECT toilet_id FROM toilet WHERE toilet_search_text(toilet_name, address) ILIKE '%捷運%';
 
 -- =====================================================================
 \echo '===== E3 分析查詢 A3（近期評價下滑）：兩種 SQL 寫法 ====='

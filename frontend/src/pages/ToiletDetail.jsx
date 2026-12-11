@@ -76,6 +76,17 @@ function MyReview({ toilet, onChanged }) {
       onChanged()
     } catch (err) { setError(err.detail) } finally { setBusy(false) }
   }
+  if (mine?.review_status === 'Hidden') {
+    // 被檢舉隱藏的評論不能編輯或刪除（後端也會回 409），只顯示原內容與說明
+    return (
+      <div className="card">
+        <strong>我的評論</strong>
+        <div className="banner info">此評論已因檢舉被隱藏</div>
+        <div><Stars value={mine.rating} /></div>
+        {mine.content && <p>{mine.content}</p>}
+      </div>
+    )
+  }
   return (
     <form className="card" onSubmit={save}>
       <strong>{mine ? '我的評論' : '撰寫評論'}</strong>

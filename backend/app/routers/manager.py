@@ -7,7 +7,8 @@ from pydantic import BaseModel, field_validator
 from .. import revisions as rev
 from ..auth import Manager, lock_managed, require_managed, require_manager
 from ..db import tx
-from ..sql_common import ANNOUNCEMENT_SELECT, SUMMARY_JOINS, SUMMARY_SELECT, fetch_revisions
+from ..sql_common import (ANNOUNCEMENT_SELECT, SEARCH_TEXT, SUMMARY_JOINS, SUMMARY_SELECT, fetch_revisions,
+                          search_pattern)
 
 router = APIRouter(prefix="/manager", tags=["manager"])
 
@@ -30,8 +31,8 @@ def managed_toilets(unit_id: int | None = None, q: str | None = None,
     params: list = [_units(manager, unit_id)]
     keyword = ""
     if q and q.strip():
-        keyword = "AND (t.toilet_name ILIKE %s OR t.address ILIKE %s)"
-        params += [f"%{q.strip()}%"] * 2
+        keyword = f"AND {SEARCH_TEXT} ILIKE %s"     # 台／臺視為相同，見 sql_common.search_pattern
+        params.append(search_pattern(q.strip()))
     params += [min(max(limit, 1), 200), max(offset, 0)]
     with tx() as conn:
         rows = conn.execute(
@@ -220,6 +221,9 @@ class ReplyIn(BaseModel):
     content: str
 
 
+REPLY_HIDDEN = "此回覆已因檢舉被隱藏"
+
+
 def _lock_reply(conn, review_id: int, manager: Manager) -> dict:
     """依「內容列 -> toilet -> 管理關係」的順序上鎖並確認權限。
 
@@ -243,7 +247,8 @@ def upsert_reply(review_id: int, body: ReplyIn, manager: Manager = Depends(requi
         review = _lock_reply(conn, review_id, manager)
         if review["review_status"] != "Active":
             raise HTTPException(404, "這則評論已不公開")
-        # 每則評論最多一筆回覆：UNIQUE (review_id) + ON CONFLICT；不更動 User 的評分或原文
+        # 每則評論最多一筆回覆：UNIQUE (review_id) + ON CONFLICT；不更動 User 的評分或原文。
+        # 因檢舉而 Hidden 的回覆不可修改或重新發表：DO UPDATE ... WHERE 不成立時 RETURNING 沒有列。
         row = conn.execute(
             """
             INSERT INTO review_reply (review_id, replied_by, content)
@@ -254,10 +259,13 @@ def upsert_reply(review_id: int, body: ReplyIn, manager: Manager = Depends(requi
                 reply_status = CASE WHEN review_reply.reply_status = 'Deleted' THEN 'Active'
                                     ELSE review_reply.reply_status END,
                 updated_at = now()
+            WHERE review_reply.reply_status <> 'Hidden'
             RETURNING reply_id, content, reply_status, created_at, updated_at
             """,
             (review_id, manager.account_id, content),
         ).fetchone()
+        if row is None:
+            raise HTTPException(409, REPLY_HIDDEN)
     return {**row, "review_id": review_id, "unit_name": review["unit_name"]}
 
 
@@ -265,14 +273,19 @@ def upsert_reply(review_id: int, body: ReplyIn, manager: Manager = Depends(requi
 def delete_reply(review_id: int, manager: Manager = Depends(require_manager)):
     with tx() as conn:
         _lock_reply(conn, review_id, manager)
+        # 只允許 Active -> Deleted；Hidden 的回覆不能經由「刪除再重建」恢復公開
         cur = conn.execute(
             """
             UPDATE review_reply SET reply_status = 'Deleted', updated_at = now()
-            WHERE review_id = %s AND reply_status <> 'Deleted'
+            WHERE review_id = %s AND reply_status = 'Active'
             """,
             (review_id,),
         )
         if cur.rowcount == 0:
+            row = conn.execute("SELECT reply_status FROM review_reply WHERE review_id = %s",
+                               (review_id,)).fetchone()
+            if row is not None and row["reply_status"] == "Hidden":
+                raise HTTPException(409, REPLY_HIDDEN)
             raise HTTPException(404, "這則評論沒有回覆")
     return Response(status_code=204)
 

@@ -50,13 +50,18 @@ def upload_photo(toilet_id: int, file: UploadFile = File(...), caption: str | No
 @router.delete("/photos/{photo_id}", status_code=204)
 def delete_photo(photo_id: int, account_id: int = Depends(current_account)):
     with tx() as conn:
+        # 只允許 Active -> Deleted：因檢舉而 Hidden 的照片維持隱藏，不由上傳者改變狀態
         cur = conn.execute(
             """
             UPDATE photo SET photo_status = 'Deleted'
-            WHERE photo_id = %s AND uploaded_by = %s AND photo_status <> 'Deleted'
+            WHERE photo_id = %s AND uploaded_by = %s AND photo_status = 'Active'
             """,
             (photo_id, account_id),
         )
         if cur.rowcount == 0:
+            row = conn.execute("SELECT photo_status FROM photo WHERE photo_id = %s AND uploaded_by = %s",
+                               (photo_id, account_id)).fetchone()
+            if row is not None and row["photo_status"] == "Hidden":
+                raise HTTPException(409, "此照片已因檢舉被隱藏，無法刪除")
             raise HTTPException(404, "找不到這張照片，或不是您上傳的")
     return Response(status_code=204)

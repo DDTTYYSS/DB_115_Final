@@ -64,3 +64,14 @@ ER 上要拿掉的 FK 橢圓：
 | ANNOUNCEMENT `idx_announcement_toilet` | 由 `(toilet_id) WHERE status = 'Published'` 改為 `(toilet_id, announcement_id DESC)` | Manager 的公告列表要列出所有狀態 |
 
 刻意不建索引的 FK 欄位：`review_reply.replied_by`、`announcement.authored_by`、`toilet_revision.reviewed_by`、`toilet_management.claimed_by`、`toilet_amenity.updated_by`。沒有查詢以它們為條件，只有刪除帳號時才需要，而帳號只會改為 Closed。
+
+## Migration 002（`db/migrations/002_medium_priority.sql`）
+
+在 001 之後執行，可以重複執行。只新增函式與運算式索引，沒有新增欄位，ER、schema 圖與 Data Dictionary 不變。
+
+| 項目 | 變更 | 原因 |
+|---|---|---|
+| 函式 `toilet_search_text(name, address)` | `IMMUTABLE`，回傳 `replace(name \|\| chr(31) \|\| address, '台', '臺')` | 官方資料寫「臺」，使用者多半輸入「台」；`chr(31)` 讓關鍵字不會跨越名稱與地址的交界 |
+| TOILET `idx_toilet_search_trgm` | `gin (toilet_search_text(toilet_name, address) gin_trgm_ops)`，取代 `idx_toilet_name_trgm`、`idx_toilet_address_trgm` | 查詢與索引使用同一個運算式；後端 `search_pattern()` 對關鍵字做同樣的替換並跳脫 `%`、`_`、`\` |
+
+業務規則同步收緊（程式碼，非 schema）：因檢舉而 Hidden 的評論、回覆、照片不能由作者刪除、修改或重新發表（回 409），避免經由「刪除再重建」恢復公開。

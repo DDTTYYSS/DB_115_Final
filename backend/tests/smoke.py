@@ -78,6 +78,11 @@ def db():
     return psycopg.connect(DATABASE_URL, row_factory=dict_row, autocommit=True)
 
 
+def db_one(sql: str, *params):
+    with db() as conn:
+        return conn.execute(sql, params).fetchone()
+
+
 def cleanup() -> None:
     like = PREFIX.replace("_", r"\_") + "%"
     with db() as conn:
@@ -210,6 +215,16 @@ def main() -> None:
     data = expect("GET /toilets 關鍵字", call("GET", "/toilets", params={"q": f"{PREFIX}測試廁"}), 200)
     check("關鍵字搜尋找到", [i["toilet_id"] for i in data["items"]] == [tid], data)
     check("只給 q 時不帶 distance_m", data["items"][0].get("distance_m") is None, data)
+    # 台／臺正規化與萬用字元跳脫。這間由 u3 新增，位置遠離其他測試的搜尋半徑
+    tai = expect("POST /toilets（臺大測試站）", call("POST", "/toilets", tok["u3"], json={
+        **new_toilet, "toilet_name": f"{PREFIX}臺大測試站", "latitude": LAT + 0.05, "longitude": LNG}), 201)["toilet_id"]
+    for kw in (f"{PREFIX}台大測試", f"{PREFIX}臺大測試"):
+        data = call("GET", "/toilets", params={"q": kw}).json()
+        check(f"關鍵字「{kw}」找到臺大測試站", [i["toilet_id"] for i in data["items"]] == [tai], data)
+    data = call("GET", "/toilets", params={"q": f"{PREFIX}%"}).json()
+    check("關鍵字中的 % 照字面比對（找不到）", data["items"] == [], data)
+    data = call("GET", "/toilets", params={"q": f"{PREFIX}測試廁"}).json()
+    check("原有關鍵字仍只回傳原廁所", [i["toilet_id"] for i in data["items"]] == [tid], data)
     for label, params, found in (
         ("類別符合", {"category_id": cat1}, True), ("類別不符", {"category_id": cat2}, False),
         ("設施符合", {"amenity_ids": str(am1)}, True), ("設施須全部具備", {"amenity_ids": f"{am1},{am2}"}, False),
@@ -646,17 +661,32 @@ def main() -> None:
     check("被隱藏的評論與其回覆不再顯示", call("GET", f"/toilets/{tid}/reviews").json()["items"] and
           review_u3 not in {i["review_id"] for i in call("GET", f"/toilets/{tid}/reviews").json()["items"]})
     expect("已隱藏的目標不可再檢舉", rp(tok["m1"], "review", review_u3), 404)
+    # 被隱藏的內容不能經由「刪除再重建」恢復公開
+    review_row = lambda: db_one("SELECT review_status, rating, content FROM review WHERE review_id = %s", review_u3)  # noqa: E731
+    before = review_row()
+    expect("被隱藏的評論：作者不能刪除", call("DELETE", f"/toilets/{tid}/review", tok["u3"]), 409)
+    expect("被隱藏的評論：作者不能修改或重新發表",
+           call("PUT", f"/toilets/{tid}/review", tok["u3"], json={"rating": 1, "content": "改寫"}), 409)
+    check("被隱藏的評論仍為 Hidden，評分與內容未變", review_row() == before and before["review_status"] == "Hidden", (before, review_row()))
     out = race("三人同時檢舉同一張照片", [
         lambda c: rp(tok["u1"], "photo", photo_u3, c), lambda c: rp(tok["u2"], "photo", photo_u3, c),
         lambda c: rp(tok["u4"], "photo", photo_u3, c)], [201, 201, 201])
     check("三筆計數為 1、2、3 且照片被隱藏", sorted(x.json()["report_count"] for x in out) == [1, 2, 3]
           and sum(x.json()["target_hidden"] for x in out) == 1 and call("GET", f"/toilets/{tid}/photos").json()["items"] == [], [x.text for x in out])
+    expect("被隱藏的照片：上傳者不能刪除", call("DELETE", f"/photos/{photo_u3}", tok["u3"]), 409)
+    check("被隱藏的照片仍為 Hidden",
+          db_one("SELECT photo_status FROM photo WHERE photo_id = %s", photo_u3)["photo_status"] == "Hidden")
     # 回覆：父評論已被隱藏，另外在 u2 的評論上建一筆回覆來檢舉
     reply_u2 = call("PUT", f"/manager/reviews/{review_u2}/reply", tok[owner], json={"content": "不實回覆"}).json()["reply_id"]
     for i, who in enumerate(("u1", "u3", "u4"), 1):
         data = expect(f"檢舉回覆 #{i}", rp(tok[who], "reply", reply_u2), 201)
     check("回覆達門檻後隱藏", data["target_hidden"] and next(
         i for i in call("GET", f"/toilets/{tid}/reviews").json()["items"] if i["review_id"] == review_u2)["reply"] is None, data)
+    expect("被隱藏的回覆：Manager 不能刪除", call("DELETE", f"/manager/reviews/{review_u2}/reply", tok[owner]), 409)
+    expect("被隱藏的回覆：Manager 不能修改或重新發表",
+           call("PUT", f"/manager/reviews/{review_u2}/reply", tok[owner], json={"content": "重新發表"}), 409)
+    check("被隱藏的回覆仍為 Hidden、內容未變", db_one(
+        "SELECT reply_status, content FROM review_reply WHERE reply_id = %s", reply_u2) == {"reply_status": "Hidden", "content": "不實回覆"})
     for i, who in enumerate(("u1", "u2", "u3"), 1):
         data = expect(f"檢舉公告 #{i}", rp(tok[who], "announcement", a2["announcement_id"]), 201)
     check("公告達門檻後下架", data["target_hidden"] and call("GET", f"/toilets/{tid}").json()["announcements"] == [], data)
