@@ -2,12 +2,14 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { api } from '../api'
 import { useAutoRefresh } from '../hooks'
-import { useAuth } from '../context'
+import { useAuth, useMeta } from '../context'
 import { ErrorBox, RevisionCard } from '../components/common'
+import { conflictLines } from '../util'
 
 export default function Revisions() {
   const { id } = useParams()
   const { account } = useAuth()
+  const meta = useMeta()
   const [toilet, setToilet] = useState(null)
   const [list, setList] = useState(null)
   const [error, setError] = useState('')
@@ -36,7 +38,12 @@ export default function Revisions() {
       setNotice(`已還原修改 #${r.revision_id}。`)
       load()
     } catch (e) {
-      setError(e.status === 409 ? `這間廁所剛被其他人修改過，已重新載入最新資料，請再試一次。（${e.detail}）` : e.detail)
+      if (e.status === 409 && e.conflicts) {
+        // 該次修改的欄位之後已有其他修改：不能還原，列出是哪些欄位
+        setError(`${e.detail}：\n${conflictLines(e.conflicts, meta, false)}`)
+      } else {
+        setError(e.status === 409 ? `這間廁所剛被其他人修改過，已重新載入最新資料，請再試一次。（${e.detail}）` : e.detail)
+      }
       if (e.status === 409) load()
     }
   }

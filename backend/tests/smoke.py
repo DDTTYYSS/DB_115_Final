@@ -293,6 +293,25 @@ def main() -> None:
     data = expect("還原舊約定 00:00-23:59 的紀錄", call("POST", f"/toilets/{tid}/revisions/{legacy}/revert", tok["u1"], json={"version": 6}), 201)
     tue = [(h["open_time"], h["close_time"]) for h in call("GET", f"/toilets/{tid}").json()["opening_hours"] if h["weekday"] == 2]
     check("還原後為 00:00-23:59", tue == [("00:00", "23:59")], tue)
+
+    # 還原衝突：該次修改的欄位之後已被再修改，就不能還原（版本號一律以 GET 讀取）
+    cur = lambda: call("GET", f"/toilets/{tid}").json()  # noqa: E731
+    revert = lambda rid: call("POST", f"/toilets/{tid}/revisions/{rid}/revert", tok["u1"],  # noqa: E731
+                              json={"version": cur()["version"]})
+    desc0 = cur()["description"]
+    rev_x = expect("u1 修改 description 為 X", rv(tok["u1"], cur()["version"], [("description", "X")]), 201)["revision_id"]
+    rev_y = expect("u2 修改 description 為 Y", rv(tok["u2"], cur()["version"], [("description", "Y")]), 201)["revision_id"]
+    resp = expect("還原 X（之後已被改成 Y）", revert(rev_x), 409)
+    detail = (resp or {}).get("detail")
+    check("還原衝突：回應列出衝突欄位，description 仍為 Y",
+          isinstance(detail, dict) and detail.get("conflicts") == [
+              {"field_name": "description", "expected": "X", "current_value": "Y", "new_value": "X"}]
+          and cur()["description"] == "Y", (resp, cur()["description"]))
+    expect("還原 Y", revert(rev_y), 201)
+    check("還原 Y 後 description 為 X", cur()["description"] == "X", cur()["description"])
+    expect("再還原 X", revert(rev_x), 201)
+    check("還原 X 後回到 X 之前的值", cur()["description"] == desc0, (desc0, cur()["description"]))
+    expect("再還原 Y 一次（目前值已不是 Y）", revert(rev_y), 409)
     # 以固定時間驗證 open_now 的判斷（與 API 用的是同一段 SQL：sql_common.open_at）
     with db() as conn:
         with conn.transaction():
@@ -461,6 +480,48 @@ def main() -> None:
         data = expect(f"GET /manager/revisions status={st}", call("GET", "/manager/revisions", tok[owner], params={"status": st}), 200)
         check(f"status={st} 只回該狀態", all(x["revision_status"] == st for x in data["items"]) and (st == "Pending" or data["items"]), data)
     expect("GET /manager/stats 指定 unit_id", call("GET", "/manager/stats", tok[owner], params={"unit_id": active[0]["unit_id"]}), 200)
+
+    # 過期的建議：建議送出後，同一欄位已被 Manager 修改
+    pending = lambda rid: next(x for x in call("GET", "/manager/revisions", tok[owner],  # noqa: E731
+                                              params={"status": "Pending"}).json()["items"] if x["revision_id"] == rid)
+    floor0 = call("GET", f"/toilets/{tid}").json()["floor_description"]
+    sug_s1 = expect("u3 建議 floor_description = S1", rv(tok["u3"], None, [("floor_description", "S1")]), 201)["revision_id"]
+    check("剛送出的建議不是過期的", pending(sug_s1)["is_stale"] is False, pending(sug_s1))
+    expect("owner 直接修改為 M1", rv(tok[owner], call("GET", f"/toilets/{tid}").json()["version"], [("floor_description", "M1")]), 201)
+    p = pending(sug_s1)
+    check("is_stale 為 true，current_value 為 M1", p["is_stale"] is True and p["items"][0]["current_value"] == "M1"
+          and p["items"][0]["old_value"] == floor0, p)
+    resp = expect("核准過期建議、不帶 force", call("POST", f"/manager/revisions/{sug_s1}/approve", tok[owner], json={}), 409)
+    detail = (resp or {}).get("detail")
+    check("409 列出衝突（field_name、expected、current_value、new_value）", isinstance(detail, dict) and detail.get("conflicts") == [
+        {"field_name": "floor_description", "expected": floor0, "current_value": "M1", "new_value": "S1"}], resp)
+    with db() as conn:
+        state = conn.execute("SELECT revision_status FROM toilet_revision WHERE revision_id = %s", (sug_s1,)).fetchone()
+    check("未覆蓋：floor_description 仍為 M1、建議仍為 Pending",
+          call("GET", f"/toilets/{tid}").json()["floor_description"] == "M1" and state["revision_status"] == "Pending", state)
+    race("兩位 Manager 同時帶 force 核准過期建議", [
+        lambda c: c.post(f"/manager/revisions/{sug_s1}/approve", headers=auth(tok[owner]), json={"force": True, "decision_note": "確認覆蓋"}),
+        lambda c: c.post(f"/manager/revisions/{sug_s1}/approve", headers=auth(tok["m2"]), json={"force": True, "decision_note": "確認覆蓋"}),
+    ], [200, 409])
+    with db() as conn:
+        note = conn.execute("SELECT decision_note FROM toilet_revision WHERE revision_id = %s", (sug_s1,)).fetchone()["decision_note"]
+        old = conn.execute("SELECT old_value FROM toilet_revision_item WHERE revision_id = %s", (sug_s1,)).fetchone()["old_value"]
+    check("force 後：floor_description 為 S1、decision_note 標示覆蓋、old_value 改為 M1",
+          call("GET", f"/toilets/{tid}").json()["floor_description"] == "S1"
+          and note == "[覆蓋較新的值] 確認覆蓋" and old == "M1", (note, old))
+
+    # 舊約定不誤判：建議時的 00:00-23:59 與目前的 00:00-24:00 視為相同
+    wed = [(h["open_time"], h["close_time"]) for h in call("GET", f"/toilets/{tid}").json()["opening_hours"] if h["weekday"] == 3]
+    check("前置：星期三目前為 00:00-24:00", wed == [("00:00", "24:00")], wed)
+    with db() as conn:
+        with conn.transaction():
+            sug_legacy = conn.execute(
+                """INSERT INTO toilet_revision (toilet_id, submitted_by, revision_type, revision_status)
+                   VALUES (%s, %s, 'UserSuggestion', 'Pending') RETURNING revision_id""",
+                (tid, ids["u3"])).fetchone()["revision_id"]
+            conn.execute("INSERT INTO toilet_revision_item VALUES (%s, 1, 'hours:3', '00:00-23:59', '08:00-20:00')", (sug_legacy,))
+    check("舊約定 23:59 的建議不判為過期", pending(sug_legacy)["is_stale"] is False, pending(sug_legacy))
+    expect("不帶 force 核准舊約定的建議", call("POST", f"/manager/revisions/{sug_legacy}/approve", tok[owner], json={}), 200)
 
     print("== 回覆評論、公告、統計")
     expect("回覆：非該廁所 Manager", call("PUT", f"/manager/reviews/{review_u2}/reply", tok[other], json={"content": "x"}), 403)

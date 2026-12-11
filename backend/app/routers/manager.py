@@ -126,11 +126,26 @@ def managed_revisions(status: str | None = "Pending", manager: Manager = Depends
         where += " AND v.revision_status = %s"
         params.append(status)
     with tx() as conn:
-        return {"items": fetch_revisions(conn, where, params, limit=200)}
+        revisions = fetch_revisions(conn, where, params, limit=200)
+        # 待審的建議：每個項目附上目前值，並標示建議送出後是否已被修改（is_stale）
+        toilets: dict[int, dict] = {}
+        for r in revisions:
+            if r["revision_status"] != "Pending":
+                continue
+            if r["toilet_id"] not in toilets:   # 同一間廁所只讀一次
+                toilets[r["toilet_id"]] = conn.execute(
+                    "SELECT * FROM toilet WHERE toilet_id = %s", (r["toilet_id"],)).fetchone()
+            toilet = toilets[r["toilet_id"]]
+            for item in r["items"]:
+                item["current_value"] = rev.current_value(conn, toilet, item["field_name"])
+            r["is_stale"] = any(not rev.same_value(i["field_name"], i["old_value"], i["current_value"])
+                                for i in r["items"])
+    return {"items": revisions}
 
 
 class DecisionIn(BaseModel):
     decision_note: str | None = None
+    force: bool = False   # 核准時：建議送出後資料已被修改，Manager 確認後仍要覆蓋
 
 
 def _lock_revision(conn, revision_id: int) -> dict:
@@ -153,8 +168,12 @@ def _require_pending(revision: dict) -> None:
         raise HTTPException(409, "這筆建議已經被處理過")
 
 
-def _note(body: DecisionIn | None) -> str | None:
-    return ((body.decision_note if body else None) or "").strip()[:255] or None
+FORCED_PREFIX = "[覆蓋較新的值] "
+
+
+def _note(body: DecisionIn | None, prefix: str = "") -> str | None:
+    note = prefix + ((body.decision_note if body else None) or "").strip()
+    return note.strip()[:255] or None
 
 
 @router.post("/revisions/{revision_id}/approve")
@@ -173,10 +192,18 @@ def approve_revision(revision_id: int, body: DecisionIn | None = None,
         lock_managed(conn, revision["toilet_id"], manager)
         _require_pending(revision)
         stored = conn.execute(
-            "SELECT item_no, field_name, new_value FROM toilet_revision_item WHERE revision_id = %s ORDER BY item_no",
+            """SELECT item_no, field_name, old_value, new_value
+               FROM toilet_revision_item WHERE revision_id = %s ORDER BY item_no""",
             (revision_id,),
         ).fetchall()
-        # old_value 以核准當下的實際值為準（建議送出後正式資料可能已被改過），之後才能正確還原
+        # [衝突偵測] old_value 是建議者送出時看到的值。與目前值不同，代表建議送出後資料已被修改：
+        # 不帶 force 時回 409 並列出衝突，資料與建議狀態都不變（tx 結束時 ROLLBACK）。
+        # 比對在 toilet 的 FOR UPDATE 之後進行，比對到套用之間資料不會再被改變。
+        conflicts = rev.find_conflicts(conn, toilet, stored, "old_value")
+        if conflicts and not (body and body.force):
+            raise HTTPException(409, detail={"message": "建議送出後資料已被修改，請確認後再核准",
+                                             "conflicts": conflicts})
+        # old_value 改為核准當下的實際值，之後還原這筆修改時才會回到核准前的狀態
         items = []
         for item in stored:
             old = rev.current_value(conn, toilet, item["field_name"])
@@ -192,7 +219,7 @@ def approve_revision(revision_id: int, body: DecisionIn | None = None,
             SET revision_status = 'Applied', reviewed_by = %s, reviewed_at = now(), decision_note = %s
             WHERE revision_id = %s
             """,
-            (manager.account_id, _note(body), revision_id),
+            (manager.account_id, _note(body, FORCED_PREFIX if conflicts else ""), revision_id),
         )
     return {"revision_id": revision_id, "revision_status": "Applied", "version": version}
 

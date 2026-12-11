@@ -4,7 +4,7 @@ import { api } from '../api'
 import { useAuth, useMeta } from '../context'
 import {
   OPERATION_LABEL, REVISION_STATUS_LABEL, REVISION_TYPE_LABEL,
-  fieldLabel, fieldValue, fmtDistance, fmtRating, fmtTime, num,
+  fieldLabel, fieldValue, fmtDistance, fmtRating, fmtTime, num, sameValue,
 } from '../util'
 
 export function ErrorBox({ error }) {
@@ -182,8 +182,10 @@ export function ToiletCard({ t, extra, onHover }) {
 }
 
 // 一筆修改紀錄與各欄位新舊值
+// Manager 的待審清單會帶 current_value 與 is_stale：多一欄「目前值」，並標示建議送出後被修改的欄位
 export function RevisionCard({ r, showToilet, children }) {
   const meta = useMeta()
+  const withCurrent = (r.items || []).some((it) => 'current_value' in it)
   return (
     <div className="card">
       <div className="row between wrap">
@@ -194,16 +196,26 @@ export function RevisionCard({ r, showToilet, children }) {
         </div>
         <span className="muted small">#{r.revision_id}・{r.submitter_name}・{fmtTime(r.submitted_at)}</span>
       </div>
+      {r.is_stale && <div className="banner warn">資料已在建議送出後被修改（標示 ⚠ 的欄位），核准會覆蓋目前的值。</div>}
       <table className="diff">
-        <thead><tr><th>欄位</th><th>原本</th><th>改為</th></tr></thead>
+        <thead>
+          <tr>{withCurrent
+            ? <><th>欄位</th><th>建議時的值</th><th>目前值</th><th>建議值</th></>
+            : <><th>欄位</th><th>原本</th><th>改為</th></>}
+          </tr>
+        </thead>
         <tbody>
-          {(r.items || []).map((it) => (
-            <tr key={it.item_no}>
-              <td>{fieldLabel(it.field_name, meta)}</td>
-              <td className="old">{fieldValue(it.field_name, it.old_value, meta)}</td>
-              <td className="new">{fieldValue(it.field_name, it.new_value, meta)}</td>
-            </tr>
-          ))}
+          {(r.items || []).map((it) => {
+            const changed = withCurrent && !sameValue(it.field_name, it.old_value, it.current_value)
+            return (
+              <tr key={it.item_no}>
+                <td>{changed && '⚠ '}{fieldLabel(it.field_name, meta)}</td>
+                <td className="old">{fieldValue(it.field_name, it.old_value, meta)}</td>
+                {withCurrent && <td>{fieldValue(it.field_name, it.current_value, meta)}</td>}
+                <td className="new">{fieldValue(it.field_name, it.new_value, meta)}</td>
+              </tr>
+            )
+          })}
         </tbody>
       </table>
       {(r.reviewed_at || r.decision_note) && (

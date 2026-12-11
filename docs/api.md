@@ -101,7 +101,7 @@
 | GET | `/toilets/{id}/photos` | `Photo[]`，只含 `Active` |
 | GET | `/toilets/{id}/revisions` | `Revision[]`，新到舊 |
 | POST 🔒 | `/toilets/{id}/revisions` | 編輯，見下 |
-| POST 🔒 | `/toilets/{id}/revisions/{rid}/revert` | 還原一筆 `Applied` 的修改，body `{version}` |
+| POST 🔒 | `/toilets/{id}/revisions/{rid}/revert` | 還原一筆 `Applied` 的修改，body `{version}`；版本號不符回 `409`（字串 detail）；該次修改的欄位之後已被再修改回 `409`（衝突 detail，見下方） |
 
 **`GET /toilets` 參數**（`lat`+`lng` 或 `q` 至少給一種）
 
@@ -168,8 +168,8 @@
 | GET | `/manager/toilets?unit_id=&q=&limit=50&offset=0` | | 轄下廁所：`ToiletSummary` + `unit_id`、`unit_name`、`pending_revisions`；`unit_id` 不給代表所屬的全部單位 |
 | POST | `/manager/claims` | `{toilet_id, unit_id}` | 認領，`201 {management_id}`；已被認領回 `409`。認領與解除管理都會讓 `toilet.version` 加 1 |
 | DELETE | `/manager/claims/{toilet_id}` | | 解除管理（關係改為 `Ended`），`204` |
-| GET | `/manager/revisions?status=Pending` | | 轄下廁所的 `Revision[]`；`status` 為 `Pending` / `Applied` / `Rejected` |
-| POST | `/manager/revisions/{id}/approve` | `{decision_note?}` | 核准並套用；非 `Pending` 回 `409` |
+| GET | `/manager/revisions?status=Pending` | | 轄下廁所的 `Revision[]`；`status` 為 `Pending` / `Applied` / `Rejected`。`Pending` 的建議另有 `is_stale`（任一項目的 `old_value` 與目前值不同），每個 item 另有 `current_value` |
+| POST | `/manager/revisions/{id}/approve` | `{decision_note?, force?}` | 核准並套用；非 `Pending` 回 `409`（字串 detail）。建議送出後資料已被修改且 `force` 不為 `true` 時回 `409`（衝突 detail），資料與狀態不變；`force: true` 時覆蓋，`decision_note` 前面加上 `[覆蓋較新的值] ` |
 | POST | `/manager/revisions/{id}/reject` | `{decision_note?}` | 拒絕；非 `Pending` 回 `409` |
 | PUT | `/manager/reviews/{review_id}/reply` | `{content}` | 新增或更新回覆；回覆已因檢舉被隱藏時 `409` |
 | DELETE | `/manager/reviews/{review_id}/reply` | | 軟刪除回覆，`204`；已因檢舉被隱藏時 `409` |
@@ -177,6 +177,16 @@
 | POST | `/manager/toilets/{id}/announcements` | `{title, content, announcement_status, expires_at?}` | `announcement_status` 為 `Draft` 或 `Published` |
 | PATCH | `/manager/announcements/{id}` | 上列欄位任意子集 | 只更新有出現在 body 的欄位；`expires_at: null` 為清除期限；改為 `Archived` 即下架；已發布過的公告改回 `Draft` 回 `400`（`ck_announcement_published_pair`） |
 | GET | `/manager/stats?unit_id=` | | 見下；`unit_id` 不給代表所屬的全部單位 |
+
+**衝突 detail**（核准過期建議、還原衝突）：`detail` 是物件而不是字串。比較時空字串與 `null` 相同，開放時間的 `23:59`（舊約定）視為 `24:00`。
+
+```jsonc
+{ "detail": { "message": "建議送出後資料已被修改，請確認後再核准",   // 還原："這些欄位之後已有其他修改，無法還原"
+              "conflicts": [{ "field_name": "floor_description",
+                               "expected": "B1",        // 核准：建議時的值（old_value）；還原：該次修改寫入的值（new_value）
+                               "current_value": "M1",   // 目前值
+                               "new_value": "S1" }] } }  // 該筆項目的 new_value
+```
 
 核准、拒絕、回覆、公告等寫入，會在同一個 transaction 內鎖住廁所（`FOR SHARE`）後重新確認管理權；若同時有人解除管理或停用成員資格，等對方 commit 後回 `403`。
 

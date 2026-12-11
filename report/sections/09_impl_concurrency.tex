@@ -1,7 +1,7 @@
 \subsection{交易管理與併行控制}
 \label{sec:concurrency}
 
-本系統是多人共同編輯的平臺，同一筆資料被兩個人同時操作是預期中的情況。每個請求中所有寫入 PostgreSQL 的敘述都在同一個 transaction 中執行，發生任何錯誤即整筆 rollback（行為紀錄寫入 MongoDB，不在 transaction 內）。Manager 的權限在寫入的 transaction 內持鎖重新確認（情境 7）；請求一開始以另一個 transaction 讀取的 Manager 身分只用來提早拒絕。隔離等級使用 PostgreSQL 預設的 Read Committed，需要更強保證的地方另外加鎖或以 constraint 處理。以下是需要併行控制的七個情境。
+本系統是多人共同編輯的平臺，同一筆資料被兩個人同時操作是預期中的情況。每個請求中所有寫入 PostgreSQL 的敘述都在同一個 transaction 中執行，發生任何錯誤即整筆 rollback（行為紀錄寫入 MongoDB，不在 transaction 內）。Manager 的權限在寫入的 transaction 內持鎖重新確認（情境 7）；請求一開始以另一個 transaction 讀取的 Manager 身分只用來提早拒絕。隔離等級使用 PostgreSQL 預設的 Read Committed，需要更強保證的地方另外加鎖或以 constraint 處理。以下是需要併行控制的八個情境。
 
 \textbf{(1) 兩個管理單位同時認領同一間廁所。}
 若先查詢「是否已被認領」再新增，兩個 transaction 可能都查到「尚未認領」而各自新增一筆。我們不做事前查詢，直接新增（F3），並以 partial unique index 讓資料庫保證結果：
@@ -30,10 +30,13 @@ RETURNING version;
 若各 transaction 各自新增檢舉後再計數，在 Read Committed 下彼此看不到對方尚未 commit 的檢舉：兩個人同時送出第 2 與第 3 筆時，可能都只數到 2，結果沒有人觸發自動隱藏。我們在新增檢舉前先以 \code{FOR UPDATE} 鎖住被檢舉的目標（F5），使同一目標的檢舉依序執行，計數因此正確。
 
 \textbf{(6) 重複送出。}
-同一位使用者重複檢舉同一個目標由 partial unique index 擋下；重複評論同一間廁所以 \code{INSERT ... ON CONFLICT DO UPDATE} 合併為同一筆（F2）。
+同一位使用者重複檢舉同一個目標由 partial unique index 擋下；重複評論同一間廁所以 \code{INSERT ... ON CONFLICT DO UPDATE} 合併為同一筆（F2），被檢舉隱藏的評論則因 \code{DO UPDATE} 的 \code{WHERE} 不成立而不會被改回公開。
 
 \textbf{(7) Manager 寫入與解除管理同時發生。}
 回覆評論、拒絕建議、新增或修改公告若只在讀取時確認一次管理權，可能與解除管理交錯，寫入一間已經不歸自己管的廁所。這些寫入在同一個 transaction 中依「內容列（建議、公告或回覆）、廁所、管理關係」的順序上鎖：先鎖住要改的內容列，再以 \code{SELECT ... FROM toilet ... FOR SHARE} 鎖住廁所，接著重新查詢「此帳號在已驗證單位中有 Active 成員資格，且該廁所的 Active 管理關係屬於這些單位」，並以 \code{FOR SHARE} 鎖住成員資格列。認領與解除管理都會先 \code{UPDATE toilet}，與 \code{FOR SHARE} 互斥：解除管理先開始時，寫入會等它 commit 後讀到 Ended 而得到 403；寫入先鎖住時，解除管理會等寫入結束。使用 \code{FOR SHARE} 而不是 \code{FOR UPDATE}，是讓多位 Manager 對同一間廁所的回覆與公告可以並行；核准建議需要修改廁所，所以先取得 \code{FOR UPDATE}，避免兩個核准各自持有 \code{FOR SHARE} 後再升級而 deadlock。
+
+\textbf{(8) 建議或還原所依據的資料已被修改。}
+前面的鎖只保證「同一時刻」的操作不互相覆蓋，但建議可能在送出數天後才被核准，期間 Manager 或其他人可能已修改同一欄位；還原也可能蓋掉之後的修改。這不需要新欄位就能偵測：建議送出時，\code{old_value} 存的正是建議者當時看到的值；已套用的修改則以 \code{new_value} 記錄它寫入的值。核准時逐項比較 \code{old_value} 與目前值，不同代表建議送出後資料已被修改，後端回傳 409 並列出「建議時的值、目前值、建議值」；Manager 確認後帶 \code{force} 重送才覆蓋，處理說明前面會加上「[覆蓋較新的值]」。還原時逐項比較 \code{new_value} 與目前值，不同代表之後已有其他修改，直接拒絕，不做部分還原。比較時空字串與 NULL 視為相同，開放時間的 23:59（舊約定）視為 24:00。這是應用層的衝突偵測，在既有的鎖之下進行：核准在 \code{toilet} 的 \code{FOR UPDATE} 之後比較；還原先確認請求的版本號等於目前版本，比較後由 \code{AND version = :version} 的樂觀鎖保證比較到寫入之間資料沒有再被改變。
 
 \textbf{驗證。}我們撰寫了測試程式，以兩個執行緒同時送出請求（用 barrier 對齊送出的時間）；認領與直接修改的交錯則是由測試程式先開啟一個尚未 commit 的認領 transaction，再送出直接修改。結果如下。前端也實際以兩個分頁登入不同帳號操作，確認衝突時顯示對應的提示。
 
@@ -53,6 +56,9 @@ RETURNING version;
 同一人同時送出兩次相同檢舉 & 201 與 409 & 第二筆被 unique index 擋下 \\
 解除管理尚未 commit 時送出回覆、拒絕、公告 & 三者等待後皆得到 403 & 回覆、公告數與建議狀態都不變 \\
 停用成員資格尚未 commit 時送出核准 & 等待後得到 403 & 建議仍為 Pending \\
+核准過期的建議（不帶 force） & 409，列出衝突欄位 & 資料仍為較新的值，建議仍為 Pending \\
+兩位 Manager 同時帶 force 核准 & 200 與 409 & 只套用一次，處理說明標示覆蓋 \\
+還原之後已被再修改的欄位 & 409，列出衝突欄位 & 資料不變；先還原較新的修改後才能還原 \\
 \bottomrule
 \end{tabular}
 \caption{併行情境的實測結果}

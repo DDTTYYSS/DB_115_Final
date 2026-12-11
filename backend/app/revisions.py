@@ -121,6 +121,41 @@ def current_value(conn, toilet: dict, field: str) -> str | None:
     return ",".join(f"{r['o']}-{r['c']}" for r in rows)
 
 
+def _canonical_hours(value: str | None) -> str | None:
+    """舊約定的關閉時間 23:59 視為 24:00（"00:00-23:59" 與 "00:00-24:00" 都是全天開放）。"""
+    if not value:
+        return None
+    periods = []
+    for part in value.split(","):
+        open_time, _, close_time = part.strip().partition("-")
+        periods.append(f"{open_time}-{'24:00' if close_time == '23:59' else close_time}")
+    return ",".join(periods)
+
+
+def same_value(field: str, a: str | None, b: str | None) -> bool:
+    """兩個以 normalize／current_value 格式表示的值是否相同。空字串與 NULL 視為相同。"""
+    if field.startswith("hours:"):
+        return _canonical_hours(a) == _canonical_hours(b)
+    return (a or None) == (b or None)
+
+
+def find_conflicts(conn, toilet: dict, items, expected_key: str) -> list[dict]:
+    """每個 item 的 item[expected_key] 與欄位目前的值不同者，列為衝突。
+
+    核准建議時 expected_key 為 old_value（建議者送出時看到的值）；還原時為 new_value
+    （該次修改寫入的值）。不同代表之後已有其他修改。呼叫者須已鎖住 toilet 列或確認過 version，
+    比對所依據的資料才不會在套用前又被改掉。
+    """
+    conflicts = []
+    for item in items:
+        field = item["field_name"]
+        current = current_value(conn, toilet, field)
+        if not same_value(field, item[expected_key], current):
+            conflicts.append({"field_name": field, "expected": item[expected_key],
+                              "current_value": current, "new_value": item["new_value"]})
+    return conflicts
+
+
 def build_items(conn, toilet: dict, changes: list[tuple[str, str | None]],
                 allow_null: bool = False) -> list[tuple[str, str | None, str | None]]:
     """changes -> [(field_name, old_value, new_value)]，去掉沒有實際變更的項目。"""

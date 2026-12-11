@@ -6,17 +6,21 @@ const TOKEN_KEY = 'toilet_token'
 export const getToken = () => sessionStorage.getItem(TOKEN_KEY)
 export const setToken = (t) => (t ? sessionStorage.setItem(TOKEN_KEY, t) : sessionStorage.removeItem(TOKEN_KEY))
 
+// detail 一律是可直接顯示的字串（err.detail === err.message）。
+// 後端回傳物件 {message, conflicts} 時（核准過期建議、還原衝突），conflicts 另外放在 err.conflicts。
 export class ApiError extends Error {
-  constructor(status, detail) {
+  constructor(status, detail, conflicts = null) {
     super(detail)
     this.status = status
     this.detail = detail
+    this.conflicts = conflicts
   }
 }
 
 function detailText(data, status) {
   const d = data && data.detail
   if (typeof d === 'string') return d
+  if (d && typeof d === 'object' && typeof d.message === 'string') return d.message
   // FastAPI 的 422 驗證錯誤是陣列
   if (Array.isArray(d)) return d.map((e) => `${(e.loc || []).slice(1).join('.')}：${e.msg}`).join('；')
   return `請求失敗（HTTP ${status}）`
@@ -57,7 +61,10 @@ async function request(method, path, { query, body, form } = {}) {
       data = null
     }
   }
-  if (!res.ok) throw new ApiError(res.status, detailText(data, res.status))
+  if (!res.ok) {
+    const conflicts = Array.isArray(data?.detail?.conflicts) ? data.detail.conflicts : null
+    throw new ApiError(res.status, detailText(data, res.status), conflicts)
+  }
   return data
 }
 
@@ -104,7 +111,9 @@ export const api = {
   claim: (b) => request('POST', '/manager/claims', { body: b }),
   release: (toiletId) => request('DELETE', `/manager/claims/${toiletId}`),
   managerRevisions: (status) => request('GET', '/manager/revisions', { query: { status } }).then(items),
-  approveRevision: (rid, note) => request('POST', `/manager/revisions/${rid}/approve`, { body: note ? { decision_note: note } : {} }),
+  approveRevision: (rid, note, force = false) => request('POST', `/manager/revisions/${rid}/approve`, {
+    body: { ...(note ? { decision_note: note } : {}), ...(force ? { force: true } : {}) },
+  }),
   rejectRevision: (rid, note) => request('POST', `/manager/revisions/${rid}/reject`, { body: note ? { decision_note: note } : {} }),
   putReply: (reviewId, content) => request('PUT', `/manager/reviews/${reviewId}/reply`, { body: { content } }),
   deleteReply: (reviewId) => request('DELETE', `/manager/reviews/${reviewId}/reply`),

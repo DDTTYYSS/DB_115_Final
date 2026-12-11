@@ -44,9 +44,10 @@ ON CONFLICT (toilet_id, account_id) DO UPDATE
 SET rating = EXCLUDED.rating, content = EXCLUDED.content, updated_at = now(),
     review_status = CASE WHEN review.review_status = 'Deleted' THEN 'Active'
                          ELSE review.review_status END
+WHERE review.review_status <> 'Hidden'
 RETURNING review_id;
 \end{sql}
-每位使用者對同一間廁所只有一則評論。第一次評論時新增一筆；之後再送出則更新同一筆，曾經刪除的評論會恢復為有效。因為是單一敘述，同一位使用者從兩個視窗同時送出也不會產生兩筆。
+每位使用者對同一間廁所只有一則評論。第一次評論時新增一筆；之後再送出則更新同一筆，自己刪除過的評論恢復為有效。被檢舉隱藏的評論不能修改或重新發表：\code{DO UPDATE} 的 \code{WHERE} 不成立時不更新，\code{RETURNING} 沒有列，後端回傳 409。判斷與更新在同一個敘述內，同一位使用者從兩個視窗同時送出不會產生兩筆，也不會被同時送出的檢舉插隊。
 
 \subsubsection*{F3　認領廁所（Manager）}
 \begin{sql}
@@ -62,6 +63,9 @@ RETURNING management_id;
 BEGIN;
 SELECT v.* FROM toilet_revision v WHERE v.revision_id = :rid FOR UPDATE;   -- 須仍為 Pending
 SELECT * FROM toilet WHERE toilet_id = :toilet_id FOR UPDATE;
+SELECT item_no, field_name, old_value, new_value
+FROM toilet_revision_item WHERE revision_id = :rid;
+-- 每個項目與目前值比較；不同且未帶 force 時 ROLLBACK 並回傳 409（列出衝突）
 UPDATE toilet_revision_item SET old_value = :current_value                -- 每個項目各一次
 WHERE revision_id = :rid AND item_no = :item_no;
 UPDATE toilet SET floor_description = :new_value,                         -- 依建議的欄位而定
@@ -73,7 +77,7 @@ SET revision_status = 'Applied', reviewed_by = :account_id, reviewed_at = now(),
 WHERE revision_id = :rid;
 COMMIT;
 \end{sql}
-在同一個 transaction 中鎖住建議與廁所、把各項目的舊值更新為核准當下的實際值（之後才能正確還原）、套用新值並讓版本號加 1、把建議標為已套用。設施與開放時間的項目則分別寫入 \code{toilet_amenity} 與 \code{opening_hours}。使用者直接編輯未認領的廁所時不使用 \code{FOR UPDATE}，而是在 \code{UPDATE toilet} 加上條件 \code{AND version = :version} 檢查版本（見第~\ref{sec:concurrency} 節），成功後在同一個 transaction 新增一筆已套用的修改紀錄。
+在同一個 transaction 中鎖住建議與廁所，接著檢查衝突：\code{old_value} 是建議者送出時看到的值，核准時與目前值比較，不同代表建議送出後資料已被修改，此時回傳 409 並列出衝突，Manager 確認後帶 \code{force} 重送才覆蓋。之後把各項目的舊值更新為核准當下的實際值（之後才能正確還原）、套用新值並讓版本號加 1、把建議標為已套用。設施與開放時間的項目則分別寫入 \code{toilet_amenity} 與 \code{opening_hours}。使用者直接編輯未認領的廁所時不使用 \code{FOR UPDATE}，而是在 \code{UPDATE toilet} 加上條件 \code{AND version = :version} 檢查版本（見第~\ref{sec:concurrency} 節），成功後在同一個 transaction 新增一筆已套用的修改紀錄。
 
 \subsubsection*{F5　檢舉並自動隱藏（User）}
 \begin{sql}
