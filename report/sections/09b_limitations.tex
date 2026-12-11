@@ -6,5 +6,6 @@
 \begin{itemize}
   \item \textbf{檢舉機制。}目前任何 3 個帳號檢舉同一個目標，系統就會自動隱藏它，包括官方匯入的廁所，而且系統沒有恢復隱藏內容的機制。少數帳號串通即可讓正確的資訊消失，被誤判的內容也無法還原。可行的做法是加入平台管理員角色與檢舉審核佇列，由管理員恢復誤判的內容；廁所本身的檢舉則改為人工審核後才隱藏。
   \item \textbf{地理查詢。}附近搜尋目前以經緯度的 B-tree index 篩出 bounding box，再計算精確距離；在 4.9 萬間廁所下約 7--10 毫秒（第~\ref{sec:performance} 節）。B-tree 只能用第一個欄位縮小範圍，資料量大幅增加後，bounding box 內的候選數與排序成本都會上升。屆時可以改用 PostGIS 的 \code{geography} 型別與 GiST index，並以 KNN 排序（\code{ORDER BY geom <-> point}）直接取最近的廁所。
+  \item \textbf{衝突偵測的資料基礎。}過期建議與還原衝突的偵測沿用既有的 \code{old_value}、\code{new_value}，不需要新欄位；但 Manager 帶 \code{force} 覆蓋後，\code{old_value} 會改為核准當下的值，建議者當初看到的值就不再保留。另外，系統沒有記錄每一筆還原對應的是哪一次修改，資料剛好回到相同的值時，同一筆修改可能被重複還原。完整的做法是另存一個送出當下、永不修改的值，並記錄每筆還原所對應的修改。
   \item \textbf{資料同步。}前端目前每 4 秒輪詢一次（第~\ref{sec:concurrency} 節），即使資料沒有變動也會重複查詢，使用者增加時這些查詢會成為主要負載。可行的做法是在寫入的 transaction 中以 PostgreSQL 的 \code{NOTIFY} 發出變動的廁所編號，後端以 \code{LISTEN} 接收後透過 Server-Sent Events 推送給正在檢視該廁所的前端，前端只在收到通知時重新查詢。
 \end{itemize}

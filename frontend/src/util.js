@@ -121,6 +121,26 @@ export function fieldValue(fieldName, value, meta) {
   return String(value)
 }
 
+// 與後端 revisions.same_value 相同：空字串與 null 相同；開放時間的 23:59（舊約定）視為 24:00
+export function sameValue(fieldName, a, b) {
+  const norm = (v) => {
+    if (v === null || v === undefined || v === '') return null
+    if (!fieldName.startsWith('hours:')) return String(v)
+    return String(v).split(',').map((p) => {
+      const [o, c] = p.trim().split('-')
+      return `${o}-${c === '23:59' ? '24:00' : c}`
+    }).join(',')
+  }
+  return norm(a) === norm(b)
+}
+
+// 409 回應中的衝突欄位，轉成一行一個的文字（給確認框與錯誤訊息用）
+export function conflictLines(conflicts, meta, withValues = true) {
+  return (conflicts || []).map((c) => withValues
+    ? `・${fieldLabel(c.field_name, meta)}：原本 ${fieldValue(c.field_name, c.expected, meta)}，目前 ${fieldValue(c.field_name, c.current_value, meta)}，將改為 ${fieldValue(c.field_name, c.new_value, meta)}`
+    : `・${fieldLabel(c.field_name, meta)}`).join('\n')
+}
+
 export const toLocalInput = (iso) => {
   if (!iso) return ''
   const d = new Date(iso)

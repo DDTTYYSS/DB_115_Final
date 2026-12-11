@@ -407,10 +407,22 @@ def revert_revision(toilet_id: int, revision_id: int, body: RevertIn,
         if mode == "suggest":
             raise HTTPException(403, "已認領的廁所只有管理單位可以還原修改")
 
+        # 先確認版本：之後的衝突比對所依據的 toilet 快照，就是 apply_items 的樂觀鎖保護的同一個版本
+        # （比對之後若有人改了資料，version 已 +1，apply_items 會回 409）
+        if toilet["version"] != body.version:
+            raise HTTPException(409, "資料已被其他人修改，請重新載入後再試")
+
         originals = conn.execute(
-            "SELECT field_name, old_value FROM toilet_revision_item WHERE revision_id = %s ORDER BY item_no",
+            """SELECT field_name, old_value, new_value
+               FROM toilet_revision_item WHERE revision_id = %s ORDER BY item_no""",
             (revision_id,),
         ).fetchall()
+        # [衝突偵測] 該次修改寫入的值（new_value）必須仍是目前值；否則之後已有其他修改，
+        # 還原會把它們蓋掉 -> 409，不做部分還原
+        conflicts = rev.find_conflicts(conn, toilet, originals, "new_value")
+        if conflicts:
+            raise HTTPException(409, detail={"message": "這些欄位之後已有其他修改，無法還原",
+                                             "conflicts": conflicts})
         items = rev.build_items(conn, toilet, [(o["field_name"], o["old_value"]) for o in originals],
                                 allow_null=True)
         revision_type = "ManagerEdit" if mode == "manager" else "DirectUserEdit"

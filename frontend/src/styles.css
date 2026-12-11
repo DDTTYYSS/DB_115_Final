@@ -102,12 +102,13 @@ main { flex: 1; min-height: 0; overflow: auto; }
 .card > button.link { align-self: flex-start; }
 .small > button:not(.link) { font-size: 13px; padding: 5px 10px; }
 .title { font-weight: 600; }
-.banner { padding: 10px 14px; border-radius: var(--radius-sm); margin: 10px 0; font-size: 14.5px; }
+.banner { padding: 10px 14px; border-radius: var(--radius-sm); margin: 10px 0; font-size: 14.5px; white-space: pre-line; }
 .banner.error { background: var(--danger-soft); color: var(--danger); border: 1px solid #ffc9c9; }
 .banner.info { background: var(--primary-soft); border: 1px solid #b6dfe7; color: #0a4f5c; }
 .banner.info a, .banner.info button.link { color: var(--primary-hover); font-weight: 600; text-decoration: underline; }
 .sidebar .banner { margin: 0; }
 .banner.success { background: var(--ok-soft); color: var(--ok); border: 1px solid #b2e3bd; }
+.banner.warn { background: #fff8e1; color: #7a5200; border: 1px solid #ffe08a; }
 .empty { padding: 28px 16px; text-align: center; color: var(--muted); background: var(--surface); border: 1px dashed var(--line-strong); border-radius: var(--radius); }
 
 button, .button {

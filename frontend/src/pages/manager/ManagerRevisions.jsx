@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../../api'
 import { useAutoRefresh } from '../../hooks'
+import { useMeta } from '../../context'
 import { ErrorBox, RevisionCard } from '../../components/common'
-import { REVISION_STATUS_LABEL } from '../../util'
+import { REVISION_STATUS_LABEL, conflictLines } from '../../util'
 
 function Decision({ r, onDone }) {
+  const meta = useMeta()
   const [note, setNote] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -12,8 +14,17 @@ function Decision({ r, onDone }) {
     setBusy(true)
     setError('')
     try {
-      if (approve) await api.approveRevision(r.revision_id, note.trim())
-      else await api.rejectRevision(r.revision_id, note.trim())
+      if (approve) {
+        try {
+          await api.approveRevision(r.revision_id, note.trim())
+        } catch (e) {
+          // 建議送出後資料已被修改：列出衝突，Manager 確認後帶 force 重送
+          if (e.status !== 409 || !e.conflicts) throw e
+          const ok = window.confirm(`${e.detail}\n\n${conflictLines(e.conflicts, meta)}\n\n確定要以建議值覆蓋目前的值嗎？`)
+          if (!ok) { onDone(null, ''); return }
+          await api.approveRevision(r.revision_id, note.trim(), true)
+        }
+      } else await api.rejectRevision(r.revision_id, note.trim())
       onDone(`已${approve ? '核准並套用' : '拒絕'}建議 #${r.revision_id}。`)
     } catch (e) {
       if (e.status === 409) onDone(null, `建議 #${r.revision_id} 已被其他人處理，或廁所資料剛被修改。（${e.detail}）`)
