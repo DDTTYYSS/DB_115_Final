@@ -45,8 +45,8 @@ AMENITY & \code{amenity_id} & PK & 設施種類識別碼 \\
 TOILET & \code{toilet_id} & PK & 廁所識別碼 \\
  & \code{district_id} & FK, NN & 參考 DISTRICT \\
  & \code{category_id} & FK, NN & 參考 TOILET\_CATEGORY \\
- & \code{created_by} & FK & 新增者，參考 USER\_ACCOUNT；官方匯入為 NULL \\
- & \code{official_no} & VARCHAR(20), UQ & 環境部建檔編號；使用者新增的廁所為 NULL \\
+ & \code{created_by} & FK & 新增者，參考 USER\_ACCOUNT；官方匯入為 NULL。與 \code{official_no} 恰好一個有值（\code{CHECK ck_toilet_source}） \\
+ & \code{official_no} & VARCHAR(20), UQ & 環境部建檔編號；使用者新增的廁所為 NULL（見 \code{created_by}） \\
  & \code{toilet_name} & VARCHAR(100), NN & 名稱 \\
  & \code{address} & VARCHAR(255), NN & 地址 \\
  & \code{floor_description} & VARCHAR(50) & 樓層或建築物內的位置 \\
@@ -77,7 +77,7 @@ TOILET\_AMENITY & \code{toilet_id} & PK, FK & 參考 TOILET \\
 OPENING\_HOURS & \code{toilet_id} & PK, FK & 參考 TOILET \\
  & \code{weekday} & SMALLINT, PK & 0 到 6，0 為週日 \\
  & \code{period_no} & SMALLINT, PK & 同一天內的時段編號，從 1 開始 \\
- & \code{open_time}, \code{close_time} & TIME, NN & \code{close_time} 須晚於 \code{open_time}；全天開放約定為 00:00–23:59，跨午夜的時段拆成兩筆 \\
+ & \code{open_time}, \code{close_time} & TIME, NN & 時段為半開區間 [\code{open_time}, \code{close_time})，\code{close_time} 須晚於 \code{open_time}；全天開放為 00:00–24:00，跨午夜的時段拆成「當日 xx:xx–24:00」與「隔日 00:00–yy:yy」兩筆；同一天的時段不可重疊（\code{EXCLUDE}） \\
 \midrule
 REVIEW & \code{review_id} & PK & 評論識別碼 \\
  & \code{toilet_id} & FK, NN & 被評論的廁所；與 \code{account_id} 共同 UNIQUE \\
@@ -112,7 +112,7 @@ ANNOUNCEMENT & \code{announcement_id} & PK & 公告識別碼 \\
  & \code{title} & VARCHAR(100), NN & 標題 \\
  & \code{content} & TEXT, NN & 內容 \\
  & \code{announcement_status} & NN & \{Draft, Published, Archived\} \\
- & \code{published_at} &  & 發布時間；Draft 時為 NULL（由後端保證），其餘狀態必須有值（CHECK） \\
+ & \code{published_at} &  & 發布時間；Draft 若且唯若為 NULL（\code{CHECK ck_announcement_published_pair}），因此已發布的公告不能改回草稿 \\
  & \code{expires_at} &  & 失效時間；無期限時為 NULL，有值時須晚於 \code{published_at} \\
 \midrule
 TOILET\_REVISION & \code{revision_id} & PK & 修改事件識別碼 \\
@@ -120,9 +120,9 @@ TOILET\_REVISION & \code{revision_id} & PK & 修改事件識別碼 \\
  & \code{submitted_by} & FK, NN & 提出或直接執行修改的帳號 \\
  & \code{revision_type} & VARCHAR(30), NN & \{DirectUserEdit, UserSuggestion, ManagerEdit\} \\
  & \code{revision_status} & NN & \{Pending, Applied, Rejected\}；只有 UserSuggestion 可以是 Pending 或 Rejected \\
- & \code{reviewed_by} & FK & 處理建議的 Manager；不需審核時為 NULL \\
+ & \code{reviewed_by} & FK & 處理建議的 Manager。UserSuggestion 為 Pending 時為 NULL、Applied 或 Rejected 時必須有值；DirectUserEdit 與 ManagerEdit 恆為 NULL（\code{CHECK ck_revision_reviewer}） \\
  & \code{submitted_at} & NN & 提交時間 \\
- & \code{reviewed_at} &  & 處理時間 \\
+ & \code{reviewed_at} &  & 處理時間；與 \code{reviewed_by} 同時有值或同時為 NULL（\code{CHECK ck_revision_review_pair}） \\
  & \code{decision_note} & VARCHAR(255) & 核准或拒絕時的說明 \\
 \midrule
 TOILET\_REVISION\_ & \code{revision_id} & PK, FK & 參考 TOILET\_REVISION，\code{ON DELETE CASCADE} \\
@@ -147,8 +147,8 @@ REPORT & \code{report_id} & PK & 檢舉識別碼 \\
 \begin{enumerate}
   \item \textbf{同一間廁所最多一筆 Active 的管理關係}：在 \code{toilet_management(toilet_id)} 上建立只包含 Active 資料列的 partial unique index。
   \item \textbf{每筆檢舉恰好一個目標}：\code{CHECK (num_nonnulls(toilet_id, review_id, photo_id, reply_id, announcement_id) = 1)}。
-  \item \textbf{同一帳號對同一目標只能檢舉一次}：五個目標欄位各建立一個 \code{(reported_by, 目標)} 的 partial unique index。
-  \item \textbf{狀態與時間欄位一致}：管理關係為 Active 若且唯若 \code{ended_at} 為 NULL；公告不是 Draft 時必須有 \code{published_at}；只有 UserSuggestion 類型的修改可以是 Pending 或 Rejected。
-  \item \textbf{Manager 的權限範圍}：只能修改、回覆、發布公告於自己所屬單位目前管理的廁所。
+  \item \textbf{同一帳號對同一目標只能檢舉一次}：五個目標欄位各建立一個 \code{(目標, reported_by)} 的 partial unique index；目標放在第一欄，同一個索引也用於計算目標的累積檢舉數。
+  \item \textbf{狀態、時間與來源欄位一致}：管理關係為 Active 若且唯若 \code{ended_at} 為 NULL；公告為 Draft 若且唯若 \code{published_at} 為 NULL；只有 UserSuggestion 類型的修改可以是 Pending 或 Rejected，審核者與審核時間同時存在，且只有已處理的 UserSuggestion 有審核者；廁所的 \code{official_no} 與 \code{created_by} 恰好一個有值；同一間廁所同一天的開放時段不重疊（以 \code{btree_gist} 與自訂的 \code{timerange} 型別建立 \code{EXCLUDE} constraint）。違反時後端依 constraint 名稱回傳 400 或 409。
+  \item \textbf{Manager 的權限範圍}：只能修改、回覆、發布公告於自己所屬單位目前管理的廁所。後端在寫入的 transaction 內以 \code{FOR SHARE} 鎖住廁所後，重新確認成員資格與管理關係（第~\ref{sec:concurrency} 節）。
   \item \textbf{修改與正式資料同步}：修改事件轉為 Applied 與正式資料的更新必須在同一個 transaction 中完成，且每次套用都讓 \code{toilet.version} 加 1。
 \end{enumerate}

@@ -74,7 +74,7 @@ export function validateHours(hours) {
     for (let i = 0; i < ps.length; i++) {
       const p = ps[i]
       if (!p.open || !p.close) return `${WEEKDAYS[w]}有時段未填完整`
-      if (p.close <= p.open) return `${WEEKDAYS[w]}的關閉時間必須晚於開放時間（24 小時請填 00:00–23:59）`
+      if (p.close <= p.open) return `${WEEKDAYS[w]}的關閉時間必須晚於開放時間（營業到午夜請勾選「到午夜」；跨午夜請拆成兩天）`
       if (i > 0 && p.open < ps[i - 1].close) return `${WEEKDAYS[w]}的時段重疊或未依時間排序`
     }
   }
@@ -82,7 +82,8 @@ export function validateHours(hours) {
 }
 export function fmtPeriods(periods) {
   if (!periods || periods.length === 0) return '不開放'
-  if (periods.length === 1 && periods[0].open === '00:00' && periods[0].close === '23:59') return '24 小時'
+  // 00:00–24:00 是目前的約定；00:00–23:59 是舊約定，修改紀錄中的歷史值仍會出現
+  if (periods.length === 1 && periods[0].open === '00:00' && ['24:00', '23:59'].includes(periods[0].close)) return '24 小時'
   return periods.map((p) => `${p.open}–${p.close}`).join('、')
 }
 function fmtHoursText(v) {

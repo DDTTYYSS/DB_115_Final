@@ -53,7 +53,7 @@ CATEGORY_DESC = {
 }
 
 ADDR = re.compile(r"^(.{2}[縣市])(.{1,4}?[鄉鎮市區])")
-ALL_DAY = ("00:00", "23:59")
+ALL_DAY = ("00:00", "24:00")   # 半開區間 [open, close)：全天開放為 00:00–24:00
 EVERY, WEEKDAYS = range(7), range(1, 6)
 
 
@@ -76,15 +76,15 @@ def hours_for(category: str, name: str, rng: random.Random) -> list[tuple[int, i
 
     if category == "交通":
         if "加油站" in name:
-            return span(EVERY, *ALL_DAY) if rng.random() < 0.6 else span(EVERY, "06:00", "23:59")
+            return span(EVERY, *ALL_DAY) if rng.random() < 0.6 else span(EVERY, "06:00", "24:00")
         if "捷運" in name:
-            return span(EVERY, "06:00", "23:59")
+            return span(EVERY, "06:00", "24:00")
         return span(EVERY, *ALL_DAY) if rng.random() < 0.7 else span(EVERY, "05:30", "23:30")
     if category == "公園":
         return span(EVERY, *ALL_DAY) if rng.random() < 0.7 else span(EVERY, "06:00", "22:00")
     if category == "商業營業場所":
         if "加油站" in name:
-            return span(EVERY, *ALL_DAY) if rng.random() < 0.6 else span(EVERY, "06:00", "23:59")
+            return span(EVERY, *ALL_DAY) if rng.random() < 0.6 else span(EVERY, "06:00", "24:00")
         if "市場" in name:
             return span(range(2, 7), "06:00", "14:00") + span([0], "06:00", "14:00")
         return span(EVERY, *rng.choice([("10:00", "22:00"), ("11:00", "21:30"),

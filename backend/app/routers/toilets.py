@@ -8,7 +8,7 @@ from ..auth import current_account, get_units, managed_by, optional_account
 from ..db import tx
 from ..mongo import log_event
 from ..sql_common import (ANNOUNCEMENT_SELECT, PHOTO_SELECT, REVIEW_SELECT, SUMMARY_JOINS,
-                          SUMMARY_SELECT, fetch_revisions, review_obj)
+                          SUMMARY_SELECT, fetch_revisions, open_at, review_obj)
 
 router = APIRouter(tags=["toilets"])
 
@@ -56,12 +56,8 @@ def search_toilets(lat: float | None = None, lng: float | None = None, radius: f
         params["amenities"] = filters["amenity_ids"] = amenities
         params["amenity_count"] = len(amenities)
     if open_now:
-        conds.append("""t.operation_status = 'Open' AND EXISTS (
-                            SELECT 1 FROM opening_hours oh
-                            WHERE oh.toilet_id = t.toilet_id
-                              AND oh.weekday = EXTRACT(DOW FROM now() AT TIME ZONE 'Asia/Taipei')::int
-                              AND (now() AT TIME ZONE 'Asia/Taipei')::time
-                                  BETWEEN oh.open_time AND oh.close_time)""")
+        # 半開區間 [open_time, close_time)，見 sql_common.open_at
+        conds.append(open_at())
         filters["open_now"] = True
     rating_cond = ""
     if min_rating is not None:
@@ -278,10 +274,14 @@ def create_toilet(body: ToiletIn, account_id: int = Depends(current_account)):
         for a in body.amenities:
             if a.availability_status not in rev.AVAILABILITY:
                 raise HTTPException(400, "設施狀態不合法")
+        by_day: dict[int, list[tuple[str, str]]] = {}
         for h in body.opening_hours:
             if not 0 <= h.weekday <= 6 or h.period_no < 1:
                 raise HTTPException(400, "開放時間的 weekday 或 period_no 不合法")
-            rev.parse_hours(f"{h.open_time}-{h.close_time}")
+            rev.check_period(h.open_time, h.close_time)
+            by_day.setdefault(h.weekday, []).append((h.open_time, h.close_time))
+        for periods in by_day.values():
+            rev.check_no_overlap(periods)       # 資料庫另有 ex_opening_hours_overlap 保證
 
         # 行政區取最近一間既有廁所的行政區
         district = conn.execute(

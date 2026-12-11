@@ -19,7 +19,7 @@ services:
   mongo:
     image: mongo:7
     ports:
-      - "27017:27017"
+      - "27018:27017"        # 用 27018 避免與本機已安裝的 MongoDB 衝突
     volumes:
       - mongodata:/data/db
 

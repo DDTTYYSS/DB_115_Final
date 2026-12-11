@@ -3,7 +3,8 @@
 - Base URL：`http://localhost:8000`，全部 JSON（照片上傳除外）。
 - 認證：`Authorization: Bearer <token>`。標 🔒 需登入，標 🏢 需為 Manager（帳號在某個 `Verified` 管理單位有 `Active` 成員關係）。
 - 錯誤一律 `{"detail": "訊息"}`：`400` 輸入錯誤、`401` 未登入、`403` 無權限、`404` 不存在、`409` 併行衝突或重複。
-- 時間為 ISO 8601；`weekday` 0 = 週日；`open_time`/`close_time` 為 `"HH:MM"`。
+- 時間為 ISO 8601；`weekday` 0 = 週日；`open_time`/`close_time` 為 `"HH:MM"`。時段為半開區間 `[open_time, close_time)`：全天開放為 `00:00`–`24:00`（`24:00` 只能當關閉時間），跨午夜的時段拆成兩天各一筆，同一天的時段不可重疊（相鄰如 `08:00-12:00,12:00-17:00` 可以）。
+- 資料庫 constraint 被違反時依名稱回 `400` 或 `409`（對照表在 `backend/app/errors.py`），不會回 `500`。
 - 列表回傳 `{"items": [...]}`。
 - 選填文字欄位送空字串 `""` 視同清空，存為 NULL。
 
@@ -68,7 +69,7 @@
 | `category_id` | id 字串 |
 | `operation_status` | `Open` / `TemporarilyClosed` / `PermanentlyClosed` |
 | `amenity:<amenity_id>` | `Available` / `Unavailable` / `Unknown` |
-| `hours:<weekday>` | `"08:00-12:00,13:00-17:00"`；空字串表示當日不開放；24 小時為 `"00:00-23:59"` |
+| `hours:<weekday>` | `"08:00-12:00,13:00-17:00"`；空字串表示當日不開放；24 小時為 `"00:00-24:00"`（舊約定 `"00:00-23:59"` 仍可接受，還原歷史紀錄時會用到） |
 
 ## 認證與帳號
 
@@ -174,8 +175,10 @@
 | DELETE | `/manager/reviews/{review_id}/reply` | | 軟刪除回覆，`204` |
 | GET | `/manager/toilets/{id}/announcements` | | 該廁所全部公告（含 Draft、Archived） |
 | POST | `/manager/toilets/{id}/announcements` | `{title, content, announcement_status, expires_at?}` | `announcement_status` 為 `Draft` 或 `Published` |
-| PATCH | `/manager/announcements/{id}` | 上列欄位任意子集 | 只更新有出現在 body 的欄位；`expires_at: null` 為清除期限；改為 `Archived` 即下架 |
+| PATCH | `/manager/announcements/{id}` | 上列欄位任意子集 | 只更新有出現在 body 的欄位；`expires_at: null` 為清除期限；改為 `Archived` 即下架；已發布過的公告改回 `Draft` 回 `400`（`ck_announcement_published_pair`） |
 | GET | `/manager/stats?unit_id=` | | 見下；`unit_id` 不給代表所屬的全部單位 |
+
+核准、拒絕、回覆、公告等寫入，會在同一個 transaction 內鎖住廁所（`FOR SHARE`）後重新確認管理權；若同時有人解除管理或停用成員資格，等對方 commit 後回 `403`。
 
 **`GET /manager/stats`** →
 ```jsonc

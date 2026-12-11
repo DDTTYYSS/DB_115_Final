@@ -13,6 +13,7 @@ from psycopg import errors as pg_errors
 
 from .config import CORS_ORIGINS, UPLOAD_DIR
 from .db import pool
+from .errors import constraint_error
 from .mongo import ensure_indexes
 from .routers import auth, favorites, manager, me, meta, photos, reports, reviews, toilets
 
@@ -47,6 +48,13 @@ async def validation_error(_request: Request, exc: RequestValidationError):
 @app.exception_handler(pg_errors.UniqueViolation)
 async def unique_violation(_request: Request, _exc):
     return JSONResponse({"detail": "資料重複或已被其他人搶先操作"}, status_code=409)
+
+
+@app.exception_handler(pg_errors.CheckViolation)
+@app.exception_handler(pg_errors.ExclusionViolation)
+async def constraint_violation(_request: Request, exc):
+    status, detail = constraint_error(exc)
+    return JSONResponse({"detail": detail}, status_code=status)
 
 
 @app.exception_handler(pg_errors.IntegrityError)

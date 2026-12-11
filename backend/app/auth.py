@@ -84,6 +84,11 @@ class Manager:
 
 
 def require_manager(account_id: int = Depends(current_account)) -> Manager:
+    """預先檢查：不是任何已驗證單位的有效成員就提早回 403。
+
+    這是在另一個 transaction 讀的，只用來提早拒絕；寫入路徑一律在自己的 transaction 內
+    以 lock_managed 重新確認，不依賴這裡的結果。
+    """
     with tx() as conn:
         units = get_units(conn, account_id)
     if not units:
@@ -107,7 +112,48 @@ def managed_by(conn, toilet_id: int, unit_ids: list[int]) -> dict | None:
 
 
 def require_managed(conn, toilet_id: int, manager: Manager) -> dict:
+    """唯讀路徑用（例如 Manager 的公告列表）。寫入路徑請用 lock_managed。"""
     row = managed_by(conn, toilet_id, manager.unit_ids)
+    if row is None:
+        raise HTTPException(403, "這間廁所不在您的管理範圍內")
+    return row
+
+
+def lock_managed(conn, toilet_id: int, manager: Manager) -> dict:
+    """Manager 寫入前，在「同一個 transaction」內持鎖重新確認權限，回傳 Active 的管理關係（含 unit_name）。
+
+    [併行控制]
+    1. `SELECT ... FROM toilet FOR SHARE` 鎖住廁所列。認領與解除管理都會先 `UPDATE toilet`
+       （version + 1，取得與 FOR SHARE 衝突的列鎖），所以兩者互斥：
+       - 解除管理先開始：這裡等它結束，之後重新讀到的管理關係已是 Ended -> 403；
+       - 這裡先鎖住：解除管理等這個 transaction 結束，寫入時管理權仍然有效。
+       用 FOR SHARE 而不是 FOR UPDATE：多位 Manager 對同一間廁所的回覆、公告彼此可以並行。
+    2. 不使用 require_manager 預先讀到的 unit_ids，重新查詢「該帳號在已驗證單位中有 Active 成員資格，
+       且該廁所的 Active 管理關係屬於這些單位之一」，並以 FOR SHARE OF um 鎖住成員資格列，
+       讓同時進行的停權（unit_member 改為 Inactive）也與寫入互斥。
+
+    鎖的順序固定為「內容列（revision / announcement / review_reply）-> toilet -> toilet_management」：
+    呼叫者先鎖自己要改的內容列，再呼叫這個函式。核准建議需要 toilet 的 FOR UPDATE，
+    呼叫者會在呼叫前先取得；同一個 transaction 已持有的 FOR UPDATE 包含 FOR SHARE，不會再等待。
+    """
+    if conn.execute("SELECT toilet_id FROM toilet WHERE toilet_id = %s FOR SHARE",
+                    (toilet_id,)).fetchone() is None:
+        raise HTTPException(404, "找不到這間廁所")
+    row = conn.execute(
+        """
+        SELECT tm.management_id, tm.unit_id, mu.unit_name
+        FROM toilet_management tm
+        JOIN managing_unit mu ON mu.unit_id = tm.unit_id
+        JOIN unit_member um ON um.unit_id = tm.unit_id
+        WHERE tm.toilet_id = %s
+          AND tm.management_status = 'Active'
+          AND mu.verification_status = 'Verified'
+          AND um.account_id = %s
+          AND um.member_status = 'Active'
+        FOR SHARE OF um
+        """,
+        (toilet_id, manager.account_id),
+    ).fetchone()
     if row is None:
         raise HTTPException(403, "這間廁所不在您的管理範圍內")
     return row

@@ -67,10 +67,15 @@ CREATE INDEX idx_toilet_geo ON toilet (latitude, longitude);
 CREATE INDEX idx_toilet_name_trgm    ON toilet USING gin (toilet_name gin_trgm_ops);
 CREATE INDEX idx_toilet_address_trgm ON toilet USING gin (address gin_trgm_ops);
 CREATE INDEX idx_management_unit ON toilet_management (unit_id) WHERE management_status = 'Active';
+CREATE UNIQUE INDEX uq_report_review ON report (review_id, reported_by)
+    WHERE review_id IS NOT NULL;                         -- 另有 toilet、photo、reply、announcement 四個
+CREATE INDEX idx_report_reporter ON report (reported_by);
 \end{sql}
 \begin{itemize}
 \item \code{idx_toilet_geo} 用於 bounding box 篩選。廁所只有 4.9 萬間，循序掃描也只需二十餘毫秒，效果約 3 倍（E1-d）。
 \item 關鍵字搜尋是前後都有萬用字元的 \code{ILIKE}，B-tree 無法使用，因此以 \code{pg_trgm} 的 GIN index 處理，三個字以上的關鍵字快約 250 倍（E2）。\textbf{限制}：trigram 至少需要三個字元，「捷運」「公園」這類兩個字的中文關鍵字用不到索引，仍是循序掃描；目前的資料量下約 50--100 毫秒，尚可接受。
+\item 檢舉的 partial unique index 原本是 \code{(reported_by, 目標)}，計數查詢 \code{COUNT(*) WHERE reply_id = ?} 只能掃描整個索引；回覆與公告也沒有另外以目標開頭的索引。我們把欄位對調為 \code{(目標, reported_by)}：唯一性不變，計數改為以第一欄定位，同一個索引兼顧兩種用途，原本另建的三個 \code{idx_report_target_*} 因此刪除，改為 \code{reported_by} 另建 \code{idx_report_reporter}。目前檢舉只有約兩萬筆，對調前後的執行時間都在 1 毫秒以內，差異要在資料量更大時才會顯現。
+\item 沒有任何索引以它開頭的 foreign key 欄位共五個（\code{replied_by}、\code{authored_by}、\code{reviewed_by}、\code{claimed_by}、\code{updated_by}），都指向 USER\_ACCOUNT 且沒有任何查詢以它們為條件，只有刪除帳號時才會用到，而帳號只會改為 Closed，因此不建索引以節省寫入成本。公告的索引則由只含 Published 的 partial index 改為 \code{(toilet_id, announcement_id DESC)}，讓 Manager 列出所有狀態的公告時也能使用。
 \item \code{idx_management_unit} 讓 Manager 的統計能直接找到轄下的廁所，再以評論的索引彙總（E4），120 萬筆時快約 3 到 8 倍，360 萬筆時約 2 到 3 倍。
 \item 索引也有代價：每新增一則評論要同時維護 \code{review} 上的數個索引。本系統讀取遠多於寫入，而且評論是使用者手動送出的低頻寫入，因此接受這個成本。
 \end{itemize}

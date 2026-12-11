@@ -57,9 +57,14 @@ export function LocationPicker({ lat, lng, onPick, fallback = [25.0478, 121.517]
   )
 }
 
+// 時段為半開區間 [開放, 關閉)；全天開放為 00:00–24:00。
+// <input type="time"> 無法輸入 24:00，所以「到午夜」以勾選框表示，勾選時關閉時間為 24:00。
+const MIDNIGHT = '24:00'
+
 function HoursEditor({ hours, onChange }) {
   const setDay = (w, periods) => onChange({ ...hours, [w]: periods })
-  const allDay = [{ open: '00:00', close: '23:59' }]
+  const setPeriod = (w, i, patch) => setDay(w, hours[w].map((x, j) => (j === i ? { ...x, ...patch } : x)))
+  const allDay = [{ open: '00:00', close: MIDNIGHT }]
   return (
     <div className="hours-editor">
       <div className="row wrap small">
@@ -74,9 +79,16 @@ function HoursEditor({ hours, onChange }) {
             {(hours[w] || []).length === 0 && <span className="muted small">不開放</span>}
             {(hours[w] || []).map((p, i) => (
               <span className="period" key={i}>
-                <input type="time" value={p.open} onChange={(e) => setDay(w, hours[w].map((x, j) => (j === i ? { ...x, open: e.target.value } : x)))} />
+                <input type="time" value={p.open} onChange={(e) => setPeriod(w, i, { open: e.target.value })} />
                 –
-                <input type="time" value={p.close} onChange={(e) => setDay(w, hours[w].map((x, j) => (j === i ? { ...x, close: e.target.value } : x)))} />
+                {p.close === MIDNIGHT
+                  ? <span className="small">24:00</span>
+                  : <input type="time" value={p.close} onChange={(e) => setPeriod(w, i, { close: e.target.value })} />}
+                <label className="inline small" title="營業到午夜（關閉時間 24:00）">
+                  <input type="checkbox" checked={p.close === MIDNIGHT}
+                    onChange={(e) => setPeriod(w, i, { close: e.target.checked ? MIDNIGHT : '23:00' })} />
+                  到午夜
+                </label>
                 <button type="button" className="link danger" onClick={() => setDay(w, hours[w].filter((_, j) => j !== i))}>移除</button>
               </span>
             ))}
