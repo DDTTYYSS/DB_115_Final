@@ -35,7 +35,7 @@ ER 上要拿掉的 FK 橢圓：
 
 | 項目 | 原因 | ER | Schema 圖 | Data Dictionary |
 |---|---|---|---|---|
-| OPENING_HOURS 刪除 `is_24_hours` | DD 已約定 24 小時為 00:00–23:59，此欄重複；原本 ER、schema 有而 DD 沒有 | 刪 | 刪 | — |
+| OPENING_HOURS 刪除 `is_24_hours` | DD 已約定 24 小時為 00:00–23:59（後改為 00:00–24:00，見下節），此欄重複；原本 ER、schema 有而 DD 沒有 | 刪 | 刪 | — |
 | REPORT 的 `reason` | schema、DD 有，ER 漏畫 | 加 | — | — |
 | TOILET 新增 `official_no VARCHAR(20) UNIQUE` | 環境部建檔編號，用於追溯資料來源；使用者新增的廁所為 NULL | 加 | 加 | 加 |
 | TOILET `official_grade` 的 domain | 真實資料為 {特優級, 優等級, 普通級, 不合格}，計畫書寫的「改善級」實際不存在。目前 CHECK 兩者都允許 | — | — | 改 |
@@ -45,6 +45,22 @@ ER 上要拿掉的 FK 橢圓：
 ## 報告文字要跟著改的地方
 
 - **2.5.2 Second Normal Form**：原文說 UNIT_MEMBER 的 PK 是 `membership_id`。改為：PK 是 `(account_id, unit_id)`，`member_status` 與 `joined_at` 描述的是「這個帳號在這個單位」的關係，相依於完整的 composite key，沒有 partial dependency。
-- **2.4 Integrity Constraints 第四點**：刪除 `is_24_hours` 後，24 小時開放只靠 00:00–23:59 的約定表示。
+- **2.4 Integrity Constraints 第四點**：刪除 `is_24_hours` 後，24 小時開放只靠約定表示（現為 00:00–24:00，見下節）。
 - **2.4 第三點**：REPORT 的「恰好一個目標」已用 `CHECK (num_nonnulls(...) = 1)` 實作；「同一帳號對同一目標只能檢舉一次」用五個 partial unique index 實作。
-- **OPENING_HOURS 的 `close_time` 須晚於 `open_time`**：跨午夜的時段（例如 22:00–02:00）要拆成當日 22:00–23:59 與隔日 00:00–02:00 兩筆。
+- **OPENING_HOURS 的 `close_time` 須晚於 `open_time`**：跨午夜的時段（例如 22:00–02:00）要拆成當日 22:00–24:00 與隔日 00:00–02:00 兩筆。
+
+## Migration 001（`db/migrations/001_high_priority.sql`）
+
+既有資料庫（由 `db/backup/toilet.sql.gz` 還原）執行這個檔案；新建的資料庫直接用 `db/schema.sql`，已包含以下變更。沒有新增欄位或 foreign key，ER 與 schema 圖不變。
+
+| 項目 | 變更 | 原因 |
+|---|---|---|
+| 開放時間約定 | 半開區間 `[open_time, close_time)`；全天由 00:00–23:59 改為 00:00–24:00；既有 `close_time = 23:59` 一律改為 24:00 | 舊約定讓 23:59:00–23:59:59 被判為未開放，`BETWEEN` 又讓關門那一刻仍算開放。修改紀錄中的歷史值不改 |
+| OPENING_HOURS `ex_opening_hours_overlap` | `EXCLUDE USING gist (toilet_id WITH =, weekday WITH =, timerange(open_time, close_time, '[)') WITH &&)`，需要 `btree_gist` 與自訂 range 型別 `timerange` | 同一天的時段不可重疊（既有資料檢查為 0 組重疊） |
+| ANNOUNCEMENT `ck_announcement_published_pair` | `(announcement_status = 'Draft') = (published_at IS NULL)`，取代單向的舊 CHECK；失效時間的 CHECK 改名為 `ck_announcement_expires` | 「Draft 時為 NULL」原本由後端保證 |
+| TOILET_REVISION `ck_revision_review_pair`、`ck_revision_reviewer` | 審核者與審核時間同時存在；UserSuggestion 為 Pending 時沒有審核者、Applied／Rejected 時必有；DirectUserEdit 與 ManagerEdit 沒有審核者 | 原本只靠後端 |
+| TOILET `ck_toilet_source` | `num_nonnulls(official_no, created_by) = 1` | 官方資料沒有新增者、使用者新增的沒有建檔編號；既有資料完全符合，所以用較強的版本 |
+| REPORT 的 `uq_report_*` | `(reported_by, 目標)` 改為 `(目標, reported_by)`；刪除 `idx_report_target_toilet/review/photo`；新增 `idx_report_reporter (reported_by)` | 同一個索引兼顧唯一性與計數；原本 reply、announcement 的計數沒有以目標開頭的索引 |
+| ANNOUNCEMENT `idx_announcement_toilet` | 由 `(toilet_id) WHERE status = 'Published'` 改為 `(toilet_id, announcement_id DESC)` | Manager 的公告列表要列出所有狀態 |
+
+刻意不建索引的 FK 欄位：`review_reply.replied_by`、`announcement.authored_by`、`toilet_revision.reviewed_by`、`toilet_management.claimed_by`、`toilet_amenity.updated_by`。沒有查詢以它們為條件，只有刪除帳號時才需要，而帳號只會改為 Closed。

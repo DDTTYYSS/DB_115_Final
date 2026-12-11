@@ -25,7 +25,7 @@
 
 \textbf{Participation。}圖上沒有另外標示 total participation，在此說明：每間廁所必定屬於一個行政區與一個類別；評論、照片、公告、修改紀錄必定屬於一間廁所並有一位建立者。選擇性的有三處：廁所的新增者（官方匯入的廁所沒有新增者）、管理關係的認領者（官方資料預先建立的管理關係沒有認領者）、修改紀錄的審核者（只有編輯建議被處理後才有）。
 
-\textbf{相對於計畫書的修正。}依助教的回饋：(1) ER diagram 上的 entity 不再畫出 foreign key，改由 relationship 表達；(2) 原本連在一起的 HOLDS 與 HAS\_MEMBERSHIP 分開，分別連接 MANAGING\_UNIT 與 TOILET\_MANAGEMENT、USER\_ACCOUNT 與 UNIT\_MEMBER；(3) 修正 \code{started_at} 的拼字；(4) UNIT\_MEMBER 不再使用 surrogate key 與 \code{left_at}；(5) REPORT 可檢舉回覆與公告、TOILET 的 \code{version}，在三份文件中都補齊。此外移除了與「00:00–23:59 表示全天開放」的約定重複的 \code{is_24_hours}，並為 TOILET 加上記錄官方建檔編號的 \code{official_no}。
+\textbf{相對於計畫書的修正。}依助教的回饋：(1) ER diagram 上的 entity 不再畫出 foreign key，改由 relationship 表達；(2) 原本連在一起的 HOLDS 與 HAS\_MEMBERSHIP 分開，分別連接 MANAGING\_UNIT 與 TOILET\_MANAGEMENT、USER\_ACCOUNT 與 UNIT\_MEMBER；(3) 修正 \code{started_at} 的拼字；(4) UNIT\_MEMBER 不再使用 surrogate key 與 \code{left_at}；(5) REPORT 可檢舉回覆與公告、TOILET 的 \code{version}，在三份文件中都補齊。此外移除了與「00:00–24:00 表示全天開放」的約定重複的 \code{is_24_hours}（計畫書約定為 00:00–23:59，實作時改為半開區間，見 Data Dictionary），並為 TOILET 加上記錄官方建檔編號的 \code{official_no}。
 
 \subsection{Relational Database Schema}
 

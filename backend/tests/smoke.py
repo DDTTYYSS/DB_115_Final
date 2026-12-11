@@ -18,6 +18,8 @@ from psycopg.rows import dict_row
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.config import DATABASE_URL, MONGO_DB, MONGO_URL, REPORT_HIDE_THRESHOLD, UPLOAD_DIR  # noqa: E402
+from app.errors import constraint_error  # noqa: E402
+from app.sql_common import open_at  # noqa: E402
 
 BASE = os.getenv("API_BASE", "http://localhost:8000")
 PREFIX = "apitest_"
@@ -176,7 +178,8 @@ def main() -> None:
         "toilet_name": f"{PREFIX}測試廁所", "address": f"{PREFIX}測試路 1 號", "latitude": LAT, "longitude": LNG,
         "category_id": cat1, "floor_description": "1F", "description": None,
         "amenities": [{"amenity_id": am1, "availability_status": "Available"}],
-        "opening_hours": [{"weekday": d, "period_no": 1, "open_time": "00:00", "close_time": "23:59"} for d in range(7)],
+        # 全天開放：半開區間 [00:00, 24:00)
+        "opening_hours": [{"weekday": d, "period_no": 1, "open_time": "00:00", "close_time": "24:00"} for d in range(7)],
     }
     expect("POST /toilets 未登入", call("POST", "/toilets", json=new_toilet), 401)
     expect("POST /toilets 類別不存在", call("POST", "/toilets", tok["u1"], json={**new_toilet, "category_id": 999999}), 400)
@@ -192,6 +195,7 @@ def main() -> None:
     check("新廁所：未認領、version 1、7 筆開放時間、1 項設施",
           d["is_claimed"] is False and d["management"] is None and d["version"] == 1
           and len(d["opening_hours"]) == 7 and d["opening_hours"][0]["open_time"] == "00:00"
+          and d["opening_hours"][0]["close_time"] == "24:00"
           and len(d["amenities"]) == 1 and d["avg_rating"] is None and d["review_count"] == 0, d)
     expect("GET /toilets/{id} 不存在", call("GET", "/toilets/999999999"), 404)
 
@@ -236,7 +240,7 @@ def main() -> None:
     item = {i["field_name"]: i for i in data["items"][0]["items"]}
     check("修改紀錄保留前後值", data["items"][0]["revision_id"] == rid1 and data["items"][0]["submitter_name"] == f"{PREFIX}u2"
           and item["address"]["old_value"] == f"{PREFIX}測試路 1 號" and item["address"]["new_value"] == f"{PREFIX}新地址"
-          and item[f"amenity:{am2}"]["old_value"] is None and item["hours:0"]["old_value"] == "00:00-23:59", data["items"][0])
+          and item[f"amenity:{am2}"]["old_value"] is None and item["hours:0"]["old_value"] == "00:00-24:00", data["items"][0])
     expect("revert version 過期", call("POST", f"/toilets/{tid}/revisions/{rid1}/revert", tok["u1"], json={"version": 1}), 409)
     data = expect("POST revert", call("POST", f"/toilets/{tid}/revisions/{rid1}/revert", tok["u1"], json={"version": 2}), 201)
     d = call("GET", f"/toilets/{tid}").json()
@@ -250,6 +254,44 @@ def main() -> None:
     d = call("GET", f"/toilets/{tid}").json()
     winner = next((r.json() for r in out if r.status_code == 201), {})
     check("只有一方寫入、version 只 +1", d["version"] == 4 and winner.get("version") == 4 and d["description"] in ("A 的版本", "B 的版本"), d)
+
+    print("== 開放時間：半開區間與 24:00")
+    data = expect("hours:1 = 08:00-24:00", rv(tok["u1"], 4, [("hours:1", "08:00-24:00")]), 201)
+    mon = [(h["open_time"], h["close_time"]) for h in call("GET", f"/toilets/{tid}").json()["opening_hours"] if h["weekday"] == 1]
+    check("24:00 存入並以 HH:MM 讀回", data["version"] == 5 and mon == [("08:00", "24:00")], mon)
+    for bad in ("24:00-08:00", "08:00-24:01", "24:00-24:00", "08:00-12:00,11:00-13:00"):
+        expect(f"hours:1 = {bad}", rv(tok["u1"], 5, [("hours:1", bad)]), 400)
+    data = expect("相鄰時段不算重疊 08:00-12:00,12:00-17:00", rv(tok["u1"], 5, [("hours:1", "08:00-12:00,12:00-17:00")]), 201)
+    expect("新增廁所：同一天時段重疊", call("POST", "/toilets", tok["u1"], json={**new_toilet, "opening_hours": [
+        {"weekday": 1, "period_no": 1, "open_time": "08:00", "close_time": "12:00"},
+        {"weekday": 1, "period_no": 2, "open_time": "11:00", "close_time": "13:00"}]}), 400)
+    # 歷史紀錄中的舊約定 00:00-23:59 仍可還原：直接寫入一筆舊格式的修改紀錄後還原它
+    with db() as conn:
+        with conn.transaction():
+            conn.execute("DELETE FROM opening_hours WHERE toilet_id = %s AND weekday = 2", (tid,))
+            conn.execute("INSERT INTO opening_hours VALUES (%s, 2, 1, '09:00', '10:00')", (tid,))
+            legacy = conn.execute(
+                """INSERT INTO toilet_revision (toilet_id, submitted_by, revision_type, revision_status)
+                   VALUES (%s, %s, 'DirectUserEdit', 'Applied') RETURNING revision_id""",
+                (tid, ids["u2"])).fetchone()["revision_id"]
+            conn.execute("INSERT INTO toilet_revision_item VALUES (%s, 1, 'hours:2', '00:00-23:59', '09:00-10:00')", (legacy,))
+    data = expect("還原舊約定 00:00-23:59 的紀錄", call("POST", f"/toilets/{tid}/revisions/{legacy}/revert", tok["u1"], json={"version": 6}), 201)
+    tue = [(h["open_time"], h["close_time"]) for h in call("GET", f"/toilets/{tid}").json()["opening_hours"] if h["weekday"] == 2]
+    check("還原後為 00:00-23:59", tue == [("00:00", "23:59")], tue)
+    # 以固定時間驗證 open_now 的判斷（與 API 用的是同一段 SQL：sql_common.open_at）
+    with db() as conn:
+        with conn.transaction():
+            probe = conn.execute(
+                """INSERT INTO toilet (district_id, category_id, created_by, toilet_name, address, latitude, longitude)
+                   SELECT district_id, category_id, %s, %s, 'x', 0, 0 FROM toilet LIMIT 1 RETURNING toilet_id""",
+                (ids["u4"], f"{PREFIX}時段測試")).fetchone()["toilet_id"]   # u4：不影響後面 u1 的「我的貢獻」斷言
+            conn.execute("INSERT INTO opening_hours VALUES (%s, 3, 1, '10:00', '11:00'), (%s, 4, 1, '00:00', '24:00')",
+                         (probe, probe))
+        for dow, tod, want in ((3, "09:59:59", False), (3, "10:00", True), (3, "10:59:59", True), (3, "11:00", False),
+                               (4, "00:00", True), (4, "23:59:30", True), (4, "23:59:59.999", True)):
+            got = conn.execute(f"SELECT {open_at('%s', '%s::time')} AS ok FROM toilet t WHERE t.toilet_id = %s",
+                               (dow, tod, tod, probe)).fetchone()["ok"]
+            check(f"[10:00,11:00) / [00:00,24:00) 星期{dow} {tod} 開放 = {want}", got is want, got)
 
     print("== 評論、照片、收藏")
     r = lambda token, **body: call("PUT", f"/toilets/{tid}/review", token, json=body)  # noqa: E731
@@ -453,6 +495,10 @@ def main() -> None:
     a3 = data["announcement_id"]
     data = expect("PATCH announcement 下架", call("PATCH", f"/manager/announcements/{a1['announcement_id']}", tok[owner], json={"announcement_status": "Archived"}), 200)
     check("下架後公開頁面不顯示", [i["announcement_id"] for i in call("GET", f"/toilets/{tid}").json()["announcements"]] == [a2["announcement_id"]])
+    # 由 ck_announcement_published_pair 擋下（原本是後端檢查），API 轉成 400 而不是 500
+    resp = call("PATCH", f"/manager/announcements/{a1['announcement_id']}", tok[owner], json={"announcement_status": "Draft"})
+    expect("已發布過的公告改回草稿（CHECK）", resp, 400)
+    check("訊息來自 constraint 對照表", resp.json().get("detail") == "已發布過的公告不能改回草稿", resp.text)
     expect("PATCH announcement 非該廁所 Manager", call("PATCH", f"/manager/announcements/{a2['announcement_id']}", tok[other], json={"title": "x"}), 403)
     expect("PATCH announcement 不存在", call("PATCH", "/manager/announcements/999999999", tok[owner], json={"title": "x"}), 404)
 
@@ -463,6 +509,123 @@ def main() -> None:
           and len(data["trend"]) == 1 and data["trend"][0]["review_count"] == 2, data)
     data = call("GET", "/manager/stats", tok[other]).json()
     check("沒有轄下廁所時統計為空", data["summary"]["toilet_count"] == 0 and data["summary"]["avg_rating"] is None and data["toilets"] == [], data)
+
+    print("== Manager 寫入與解除管理並行")
+    owner_unit = active[0]["unit_id"]
+    sug4 = rv(tok["u3"], None, [("floor_description", "2F")]).json()["revision_id"]
+
+    def snapshot():
+        with db() as conn:
+            return (conn.execute("SELECT content FROM review_reply WHERE review_id = %s", (review_u3,)).fetchone()["content"],
+                    conn.execute("SELECT count(*) AS n FROM announcement WHERE toilet_id = %s", (tid,)).fetchone()["n"],
+                    conn.execute("SELECT revision_status FROM toilet_revision WHERE revision_id = %s", (sug4,)).fetchone()["revision_status"])
+
+    before_snap = snapshot()
+    # 先開一個尚未 commit 的「解除管理」transaction（與 release_toilet 相同：先改 toilet、再結束管理關係）
+    held = psycopg.connect(DATABASE_URL, row_factory=dict_row)
+    held.execute("UPDATE toilet SET version = version + 1 WHERE toilet_id = %s", (tid,))
+    mgmt = held.execute(
+        """UPDATE toilet_management SET management_status = 'Ended', ended_at = now()
+           WHERE toilet_id = %s AND management_status = 'Active' RETURNING management_id""", (tid,)).fetchone()["management_id"]
+    box: dict = {}
+    jobs = {
+        "upsert_reply": lambda: call("PUT", f"/manager/reviews/{review_u3}/reply", tok[owner], json={"content": "並行中的回覆"}),
+        "reject_revision": lambda: call("POST", f"/manager/revisions/{sug4}/reject", tok[owner], json={}),
+        "create_announcement": lambda: ann(tok[owner], title="並行中的公告", content="x", announcement_status="Published"),
+    }
+    threads = [threading.Thread(target=lambda k=k, f=f: box.__setitem__(k, f())) for k, f in jobs.items()]
+    for t in threads:
+        t.start()
+    try:
+        time.sleep(0.8)
+        check("三個 Manager 寫入都在等待解除管理的 transaction", all(t.is_alive() for t in threads), list(box))
+        held.commit()
+    finally:
+        held.close()
+        for t in threads:
+            t.join()
+    for k in jobs:
+        expect(f"解除管理 commit 後：{k}", box[k], 403)
+    check("資料庫沒有寫入（回覆內容、公告數、建議狀態都不變）", snapshot() == before_snap, (before_snap, snapshot()))
+    with db() as conn:     # 復原管理關係，讓後面的測試繼續
+        conn.execute("UPDATE toilet_management SET management_status = 'Active', ended_at = NULL WHERE management_id = %s", (mgmt,))
+    expect("恢復管理後可以拒絕", call("POST", f"/manager/revisions/{sug4}/reject", tok[owner], json={}), 200)
+
+    print("== 成員資格失效")
+    # m2 同時屬於 A、B 兩個單位：停用它在本廁所管理單位的成員資格後，它仍是 Manager（通過 require_manager），
+    # 必須由寫入 transaction 內的 lock_managed 擋下。
+    sug5 = rv(tok["u3"], None, [("floor_description", "3F")]).json()["revision_id"]
+    def member(status: str) -> None:
+        with db() as conn:
+            conn.execute("UPDATE unit_member SET member_status = %s WHERE account_id = %s AND unit_id = %s",
+                         (status, ids["m2"], owner_unit))
+
+    member("Inactive")
+    check("m2 仍是 Manager", call("GET", "/me", tok["m2"]).json()["is_manager"])
+    expect("成員資格 Inactive：approve", call("POST", f"/manager/revisions/{sug5}/approve", tok["m2"], json={}), 403)
+    expect("成員資格 Inactive：upsert_reply", call("PUT", f"/manager/reviews/{review_u3}/reply", tok["m2"], json={"content": "x"}), 403)
+    member("Active")
+    # 停用尚未 commit 時送出核准：lock_managed 以 FOR SHARE 鎖住成員資格列，會等停用 commit 後讀到 Inactive
+    held = psycopg.connect(DATABASE_URL, row_factory=dict_row)
+    held.execute("UPDATE unit_member SET member_status = 'Inactive' WHERE account_id = %s AND unit_id = %s", (ids["m2"], owner_unit))
+    box = {}
+    th = threading.Thread(target=lambda: box.__setitem__("r", call("POST", f"/manager/revisions/{sug5}/approve", tok["m2"], json={})))
+    th.start()
+    try:
+        time.sleep(0.8)
+        check("核准等待停用成員資格的 transaction", th.is_alive())
+        held.commit()
+    finally:
+        held.close()
+        th.join()
+    expect("停用 commit 後的核准", box["r"], 403)
+    member("Active")
+    with db() as conn:
+        check("建議仍為 Pending", conn.execute("SELECT revision_status FROM toilet_revision WHERE revision_id = %s",
+                                            (sug5,)).fetchone()["revision_status"] == "Pending")
+    expect("恢復後由 owner 拒絕", call("POST", f"/manager/revisions/{sug5}/reject", tok[owner], json={}), 200)
+
+    print("== 資料庫 constraint -> API 錯誤（不是 500）")
+    # 正常的 API 流程不會寫出違反這些限制的資料，所以直接對資料庫寫入取得真正的例外，
+    # 再交給 main.py 使用的 constraint_error 對照，確認會轉成 400 / 409。
+    violations = [
+        ("ck_announcement_published_pair",
+         "INSERT INTO announcement (toilet_id, authored_by, title, content, announcement_status, published_at) "
+         "VALUES (%(tid)s, %(m)s, 'x', 'x', 'Draft', now())"),
+        ("ck_announcement_expires",
+         "INSERT INTO announcement (toilet_id, authored_by, title, content, announcement_status, published_at, expires_at) "
+         "VALUES (%(tid)s, %(m)s, 'x', 'x', 'Published', now(), now() - interval '1 day')"),
+        ("ck_revision_review_pair",
+         "INSERT INTO toilet_revision (toilet_id, submitted_by, revision_type, revision_status, reviewed_by) "
+         "VALUES (%(tid)s, %(u)s, 'UserSuggestion', 'Applied', %(m)s)"),
+        ("ck_revision_reviewer",
+         "INSERT INTO toilet_revision (toilet_id, submitted_by, revision_type, revision_status, reviewed_by, reviewed_at) "
+         "VALUES (%(tid)s, %(u)s, 'DirectUserEdit', 'Applied', %(m)s, now())"),
+        ("ck_revision_reviewer",
+         "INSERT INTO toilet_revision (toilet_id, submitted_by, revision_type, revision_status, reviewed_by, reviewed_at) "
+         "VALUES (%(tid)s, %(u)s, 'UserSuggestion', 'Pending', %(m)s, now())"),
+        ("ck_revision_reviewer",
+         "INSERT INTO toilet_revision (toilet_id, submitted_by, revision_type, revision_status) "
+         "VALUES (%(tid)s, %(u)s, 'UserSuggestion', 'Rejected')"),
+        ("ck_toilet_source",
+         "INSERT INTO toilet (district_id, category_id, toilet_name, address, latitude, longitude) "
+         "SELECT district_id, category_id, 'x', 'x', 0, 0 FROM toilet LIMIT 1"),
+        ("ck_toilet_source",
+         "UPDATE toilet SET official_no = 'apitest' WHERE toilet_id = %(tid)s"),
+        ("ex_opening_hours_overlap",
+         "INSERT INTO opening_hours VALUES (%(tid)s, 1, 9, '09:00', '13:00')"),
+    ]
+    with db() as conn:
+        for name, sql in violations:
+            exc = None
+            try:
+                with conn.transaction():
+                    conn.execute(sql, {"tid": tid, "u": ids["u3"], "m": ids[owner]})
+            except psycopg.IntegrityError as e:
+                exc = e
+            status = constraint_error(exc)[0] if exc else None
+            check(f"{name}：資料庫擋下並轉成 {status}", exc is not None and exc.diag.constraint_name == name
+                  and status in (400, 409), exc and exc.diag.constraint_name)
 
     print("== 檢舉")
     rp = lambda token, ttype, target, c=None: (c or client).post(  # noqa: E731

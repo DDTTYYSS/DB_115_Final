@@ -1,11 +1,11 @@
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from psycopg.errors import CheckViolation, ForeignKeyViolation, UniqueViolation
+from psycopg.errors import ForeignKeyViolation, UniqueViolation
 from pydantic import BaseModel, field_validator
 
 from .. import revisions as rev
-from ..auth import Manager, require_managed, require_manager
+from ..auth import Manager, lock_managed, require_managed, require_manager
 from ..db import tx
 from ..sql_common import ANNOUNCEMENT_SELECT, SUMMARY_JOINS, SUMMARY_SELECT, fetch_revisions
 
@@ -132,8 +132,8 @@ class DecisionIn(BaseModel):
     decision_note: str | None = None
 
 
-def _lock_pending(conn, revision_id: int, manager: Manager) -> dict:
-    """鎖住 revision 列並確認仍為 Pending。
+def _lock_revision(conn, revision_id: int) -> dict:
+    """鎖住 revision 列（鎖的順序中的「內容列」）。
 
     [併行控制] SELECT ... FOR UPDATE：兩個 Manager 同時處理同一筆建議時，後到者會等前一個
     transaction 結束，再讀到已更新的狀態（非 Pending）-> 409，不會重複套用。
@@ -144,10 +144,12 @@ def _lock_pending(conn, revision_id: int, manager: Manager) -> dict:
     ).fetchone()
     if revision is None:
         raise HTTPException(404, "找不到這筆編輯建議")
-    require_managed(conn, revision["toilet_id"], manager)
+    return revision
+
+
+def _require_pending(revision: dict) -> None:
     if revision["revision_status"] != "Pending":
         raise HTTPException(409, "這筆建議已經被處理過")
-    return revision
 
 
 def _note(body: DecisionIn | None) -> str | None:
@@ -160,12 +162,15 @@ def approve_revision(revision_id: int, body: DecisionIn | None = None,
     # 「更新正式資料」與「Revision 轉為 Applied」在同一個 transaction，
     # 不會出現正式資料已更新但 Revision 仍是 Pending 的不一致。
     with tx() as conn:
-        revision = _lock_pending(conn, revision_id, manager)
-        # [併行控制] 再鎖 toilet 列，擋住同時進行的直接修改；鎖的順序固定為 revision -> toilet
+        revision = _lock_revision(conn, revision_id)
+        # [併行控制] 再鎖 toilet 列，擋住同時進行的直接修改；鎖的順序固定為 revision -> toilet。
+        # 這裡要改 toilet，所以先取 FOR UPDATE；lock_managed 的 FOR SHARE 因此不會再等待，
+        # 也避免兩個核准各自先拿 FOR SHARE 再升級為 FOR UPDATE 而 deadlock。
         toilet = conn.execute("SELECT * FROM toilet WHERE toilet_id = %s FOR UPDATE",
                               (revision["toilet_id"],)).fetchone()
-        # 解除管理必須先取得同一個列鎖，所以持有鎖之後再確認一次管理權，結果不會再改變
-        require_managed(conn, revision["toilet_id"], manager)
+        # 解除管理必須先取得同一個列鎖，所以持有鎖之後確認的管理權不會再改變
+        lock_managed(conn, revision["toilet_id"], manager)
+        _require_pending(revision)
         stored = conn.execute(
             "SELECT item_no, field_name, new_value FROM toilet_revision_item WHERE revision_id = %s ORDER BY item_no",
             (revision_id,),
@@ -195,7 +200,9 @@ def approve_revision(revision_id: int, body: DecisionIn | None = None,
 def reject_revision(revision_id: int, body: DecisionIn | None = None,
                     manager: Manager = Depends(require_manager)):
     with tx() as conn:
-        _lock_pending(conn, revision_id, manager)
+        revision = _lock_revision(conn, revision_id)          # 內容列
+        lock_managed(conn, revision["toilet_id"], manager)    # -> toilet（FOR SHARE）-> 管理關係
+        _require_pending(revision)
         conn.execute(
             """
             UPDATE toilet_revision
@@ -213,12 +220,18 @@ class ReplyIn(BaseModel):
     content: str
 
 
-def _review_toilet(conn, review_id: int, manager: Manager) -> dict:
+def _lock_reply(conn, review_id: int, manager: Manager) -> dict:
+    """依「內容列 -> toilet -> 管理關係」的順序上鎖並確認權限。
+
+    內容列是這則評論既有的回覆（review_reply，FOR UPDATE）；還沒有回覆時沒有列可鎖，
+    之後的 INSERT ... ON CONFLICT 由 UNIQUE (review_id) 處理同時新增。
+    """
     review = conn.execute("SELECT toilet_id, review_status FROM review WHERE review_id = %s",
                           (review_id,)).fetchone()
     if review is None:
         raise HTTPException(404, "找不到這則評論")
-    return {**review, **require_managed(conn, review["toilet_id"], manager)}
+    conn.execute("SELECT reply_id FROM review_reply WHERE review_id = %s FOR UPDATE", (review_id,))
+    return {**review, **lock_managed(conn, review["toilet_id"], manager)}
 
 
 @router.put("/reviews/{review_id}/reply")
@@ -227,7 +240,7 @@ def upsert_reply(review_id: int, body: ReplyIn, manager: Manager = Depends(requi
     if not content:
         raise HTTPException(400, "回覆內容不可為空")
     with tx() as conn:
-        review = _review_toilet(conn, review_id, manager)
+        review = _lock_reply(conn, review_id, manager)
         if review["review_status"] != "Active":
             raise HTTPException(404, "這則評論已不公開")
         # 每則評論最多一筆回覆：UNIQUE (review_id) + ON CONFLICT；不更動 User 的評分或原文
@@ -251,7 +264,7 @@ def upsert_reply(review_id: int, body: ReplyIn, manager: Manager = Depends(requi
 @router.delete("/reviews/{review_id}/reply", status_code=204)
 def delete_reply(review_id: int, manager: Manager = Depends(require_manager)):
     with tx() as conn:
-        _review_toilet(conn, review_id, manager)
+        _lock_reply(conn, review_id, manager)
         cur = conn.execute(
             """
             UPDATE review_reply SET reply_status = 'Deleted', updated_at = now()
@@ -319,21 +332,20 @@ def create_announcement(toilet_id: int, body: AnnouncementIn,
         raise HTTPException(400, "announcement_status 須為 Draft 或 Published")
     title, content = _clean_text(body.title, body.content)
     with tx() as conn:
-        require_managed(conn, toilet_id, manager)
-        try:
-            announcement_id = conn.execute(
-                """
-                INSERT INTO announcement (toilet_id, authored_by, title, content,
-                                          announcement_status, published_at, expires_at)
-                VALUES (%s, %s, %s, %s, %s,
-                        CASE WHEN %s::boolean THEN now() END, %s)
-                RETURNING announcement_id
-                """,
-                (toilet_id, manager.account_id, title, content,
-                 body.announcement_status, body.announcement_status == "Published", body.expires_at),
-            ).fetchone()["announcement_id"]
-        except CheckViolation:
-            raise HTTPException(400, "失效時間必須晚於發布時間")
+        # 新增的公告還沒有內容列可鎖：直接鎖 toilet -> 管理關係
+        lock_managed(conn, toilet_id, manager)
+        # 失效時間早於發布時間由 ck_announcement_expires 擋下，main.py 轉成 400
+        announcement_id = conn.execute(
+            """
+            INSERT INTO announcement (toilet_id, authored_by, title, content,
+                                      announcement_status, published_at, expires_at)
+            VALUES (%s, %s, %s, %s, %s,
+                    CASE WHEN %s::boolean THEN now() END, %s)
+            RETURNING announcement_id
+            """,
+            (toilet_id, manager.account_id, title, content,
+             body.announcement_status, body.announcement_status == "Published", body.expires_at),
+        ).fetchone()["announcement_id"]
         return conn.execute(ANNOUNCEMENT_SELECT + " WHERE a.announcement_id = %s",
                             (announcement_id,)).fetchone()
 
@@ -352,9 +364,9 @@ def update_announcement(announcement_id: int, body: AnnouncementPatch,
         ).fetchone()
         if current is None:
             raise HTTPException(404, "找不到這則公告")
-        require_managed(conn, current["toilet_id"], manager)
-        if body.announcement_status == "Draft" and current["published_at"] is not None:
-            raise HTTPException(400, "已發布過的公告不能改回草稿")
+        lock_managed(conn, current["toilet_id"], manager)    # 內容列（上面的 FOR UPDATE）-> toilet -> 管理關係
+        # 「已發布過的公告不能改回草稿」由 ck_announcement_published_pair 保證
+        # （草稿若且唯若 published_at 為 NULL），違反時 main.py 轉成 400。
 
         sets, params = [], []
         if title is not None:
@@ -372,11 +384,8 @@ def update_announcement(announcement_id: int, body: AnnouncementPatch,
             sets.append("expires_at = %s")
             params.append(body.expires_at)
         if sets:
-            try:
-                conn.execute(f"UPDATE announcement SET {', '.join(sets)} WHERE announcement_id = %s",
-                             [*params, announcement_id])
-            except CheckViolation:
-                raise HTTPException(400, "失效時間必須晚於發布時間")
+            conn.execute(f"UPDATE announcement SET {', '.join(sets)} WHERE announcement_id = %s",
+                         [*params, announcement_id])
         return conn.execute(ANNOUNCEMENT_SELECT + " WHERE a.announcement_id = %s",
                             (announcement_id,)).fetchone()
 

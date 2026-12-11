@@ -21,6 +21,23 @@ LEFT JOIN LATERAL (
 ) rs ON TRUE
 """
 
+# ---------------------------------------------------------------- 是否開放
+# 時段為半開區間 [open_time, close_time)：關門那一刻不算開放；全天開放存成 00:00–24:00。
+# 不用 BETWEEN（舊寫法會讓關門那一刻仍算開放，而舊約定的 23:59 又讓 23:59:xx 被判為未開放）。
+# 參數是 SQL 運算式：API 傳入台北時間的 now()，測試傳入固定的時間。
+NOW_DOW = "EXTRACT(DOW FROM now() AT TIME ZONE 'Asia/Taipei')::int"
+NOW_TIME = "(now() AT TIME ZONE 'Asia/Taipei')::time"
+
+
+def open_at(dow: str = NOW_DOW, tod: str = NOW_TIME, toilet: str = "t") -> str:
+    """「廁所 toilet 在星期 dow、時間 tod 是否開放」的 SQL 條件。"""
+    return f"""{toilet}.operation_status = 'Open' AND EXISTS (
+        SELECT 1 FROM opening_hours oh
+        WHERE oh.toilet_id = {toilet}.toilet_id
+          AND oh.weekday = {dow}
+          AND oh.open_time <= {tod} AND {tod} < oh.close_time)"""
+
+
 # ---------------------------------------------------------------- Review
 # 回覆只在本身為 Active 時帶出；父評論非 Active 時由 review_obj 連動隱藏回覆。
 _REVIEW_COLS = """

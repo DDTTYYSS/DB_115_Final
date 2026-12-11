@@ -1,7 +1,11 @@
 -- 公共廁所資訊共享平台 — PostgreSQL schema
 -- 18 張資料表。命名與 Data Dictionary 一致；與計畫書不同之處以「[修正]」標示。
 
-CREATE EXTENSION IF NOT EXISTS pg_trgm;   -- 關鍵字搜尋 (ILIKE) 用的 trigram index
+CREATE EXTENSION IF NOT EXISTS pg_trgm;     -- 關鍵字搜尋 (ILIKE) 用的 trigram index
+CREATE EXTENSION IF NOT EXISTS btree_gist;  -- opening_hours 的 EXCLUDE 需要對 bigint/smallint 做 =
+
+-- 時段的 range 型別：[open_time, close_time) 半開區間，用來防止同一天的時段重疊
+CREATE TYPE timerange AS RANGE (subtype = time);
 
 -- ---------------------------------------------------------------- 帳號與管理單位
 
@@ -79,7 +83,9 @@ CREATE TABLE toilet (
         CHECK (visibility_status IN ('Public', 'Hidden')),
     version            INTEGER       NOT NULL DEFAULT 1,     -- Optimistic Locking
     created_at         TIMESTAMPTZ   NOT NULL DEFAULT now(),
-    updated_at         TIMESTAMPTZ   NOT NULL DEFAULT now()
+    updated_at         TIMESTAMPTZ   NOT NULL DEFAULT now(),
+    -- 官方匯入的廁所有建檔編號、沒有新增者；使用者新增的廁所相反
+    CONSTRAINT ck_toilet_source CHECK (num_nonnulls(official_no, created_by) = 1)
 );
 
 CREATE TABLE toilet_management (
@@ -105,7 +111,9 @@ CREATE TABLE toilet_amenity (
     PRIMARY KEY (toilet_id, amenity_id)
 );
 
--- [修正] 移除 is_24_hours；24 小時開放約定為 00:00–23:59
+-- [修正] 移除 is_24_hours。時段為半開區間 [open_time, close_time)：
+--   全天開放為 00:00–24:00；跨午夜的時段拆成「當日 xx:xx–24:00」與「隔日 00:00–yy:yy」兩筆。
+--   TIME 可以存 24:00:00，但 Python 的 datetime.time 不行：讀取一律用 to_char(..., 'HH24:MI')。
 CREATE TABLE opening_hours (
     toilet_id   BIGINT   NOT NULL REFERENCES toilet (toilet_id),
     weekday     SMALLINT NOT NULL CHECK (weekday BETWEEN 0 AND 6),            -- 0 = 週日
@@ -113,7 +121,9 @@ CREATE TABLE opening_hours (
     open_time   TIME     NOT NULL,
     close_time  TIME     NOT NULL,
     PRIMARY KEY (toilet_id, weekday, period_no),
-    CHECK (close_time > open_time)
+    CHECK (close_time > open_time),                -- 也使 open_time 不可能是 24:00
+    CONSTRAINT ex_opening_hours_overlap EXCLUDE USING gist (
+        toilet_id WITH =, weekday WITH =, timerange(open_time, close_time, '[)') WITH &&)
 );
 
 -- ---------------------------------------------------------------- 使用者內容
@@ -171,8 +181,10 @@ CREATE TABLE announcement (
         CHECK (announcement_status IN ('Draft', 'Published', 'Archived')),
     published_at         TIMESTAMPTZ,
     expires_at           TIMESTAMPTZ,
-    CHECK (announcement_status = 'Draft' OR published_at IS NOT NULL),
-    CHECK (expires_at IS NULL OR expires_at > published_at)
+    -- 草稿若且唯若尚未發布；也因此已發布的公告不能改回草稿
+    CONSTRAINT ck_announcement_published_pair
+        CHECK ((announcement_status = 'Draft') = (published_at IS NULL)),
+    CONSTRAINT ck_announcement_expires CHECK (expires_at IS NULL OR expires_at > published_at)
 );
 
 -- ---------------------------------------------------------------- 修改紀錄
@@ -190,7 +202,15 @@ CREATE TABLE toilet_revision (
     reviewed_at      TIMESTAMPTZ,
     decision_note    VARCHAR(255),
     -- 只有 UserSuggestion 會有 Pending / Rejected
-    CHECK (revision_type = 'UserSuggestion' OR revision_status = 'Applied')
+    CHECK (revision_type = 'UserSuggestion' OR revision_status = 'Applied'),
+    -- 審核者與審核時間同時有或同時沒有
+    CONSTRAINT ck_revision_review_pair CHECK ((reviewed_by IS NULL) = (reviewed_at IS NULL)),
+    -- UserSuggestion：Pending 時沒有審核者，Applied / Rejected 時必有；
+    -- DirectUserEdit / ManagerEdit 不經審核，沒有審核者
+    CONSTRAINT ck_revision_reviewer CHECK (
+        CASE WHEN revision_type = 'UserSuggestion'
+             THEN (revision_status = 'Pending') = (reviewed_by IS NULL)
+             ELSE reviewed_by IS NULL END)
 );
 
 -- field_name 約定：
@@ -233,16 +253,15 @@ CREATE UNIQUE INDEX uq_management_active ON toilet_management (toilet_id)
 CREATE INDEX idx_management_unit ON toilet_management (unit_id)
     WHERE management_status = 'Active';
 
--- 同一帳號對同一目標只能檢舉一次
-CREATE UNIQUE INDEX uq_report_toilet       ON report (reported_by, toilet_id)       WHERE toilet_id       IS NOT NULL;
-CREATE UNIQUE INDEX uq_report_review       ON report (reported_by, review_id)       WHERE review_id       IS NOT NULL;
-CREATE UNIQUE INDEX uq_report_photo        ON report (reported_by, photo_id)        WHERE photo_id        IS NOT NULL;
-CREATE UNIQUE INDEX uq_report_reply        ON report (reported_by, reply_id)        WHERE reply_id        IS NOT NULL;
-CREATE UNIQUE INDEX uq_report_announcement ON report (reported_by, announcement_id) WHERE announcement_id IS NOT NULL;
--- 計算某目標累積檢舉數
-CREATE INDEX idx_report_target_toilet ON report (toilet_id) WHERE toilet_id IS NOT NULL;
-CREATE INDEX idx_report_target_review ON report (review_id) WHERE review_id IS NOT NULL;
-CREATE INDEX idx_report_target_photo  ON report (photo_id)  WHERE photo_id  IS NOT NULL;
+-- 同一帳號對同一目標只能檢舉一次。目標放在第一欄，同一個索引也用來計算某目標的累積檢舉數
+-- （COUNT(*) WHERE review_id = ?），不必另建 (目標) 的索引。
+CREATE UNIQUE INDEX uq_report_toilet       ON report (toilet_id, reported_by)       WHERE toilet_id       IS NOT NULL;
+CREATE UNIQUE INDEX uq_report_review       ON report (review_id, reported_by)       WHERE review_id       IS NOT NULL;
+CREATE UNIQUE INDEX uq_report_photo        ON report (photo_id, reported_by)        WHERE photo_id        IS NOT NULL;
+CREATE UNIQUE INDEX uq_report_reply        ON report (reply_id, reported_by)        WHERE reply_id        IS NOT NULL;
+CREATE UNIQUE INDEX uq_report_announcement ON report (announcement_id, reported_by) WHERE announcement_id IS NOT NULL;
+-- reported_by 不再是任何索引的第一欄；查某帳號的檢舉、刪除帳號時的 FK 檢查用
+CREATE INDEX idx_report_reporter ON report (reported_by);
 
 -- 附近搜尋：bounding box 先篩，再算精確距離
 CREATE INDEX idx_toilet_geo ON toilet (latitude, longitude);
@@ -268,6 +287,12 @@ CREATE INDEX idx_amenity_lookup ON toilet_amenity (amenity_id, toilet_id)
 CREATE INDEX idx_revision_toilet    ON toilet_revision (toilet_id, submitted_at DESC);
 CREATE INDEX idx_revision_pending   ON toilet_revision (toilet_id) WHERE revision_status = 'Pending';
 CREATE INDEX idx_revision_submitter ON toilet_revision (submitted_by);
-CREATE INDEX idx_announcement_toilet ON announcement (toilet_id)
-    WHERE announcement_status = 'Published';
+-- 不是 partial index：Manager 的公告列表要列出所有狀態（含草稿與已下架），依 announcement_id 新到舊
+CREATE INDEX idx_announcement_toilet ON announcement (toilet_id, announcement_id DESC);
 CREATE INDEX idx_member_unit ON unit_member (unit_id) WHERE member_status = 'Active';
+
+-- 以下 FK 欄位刻意不建索引：沒有任何查詢以它們為條件，只有刪除或變更 user_account 的主鍵時
+-- PostgreSQL 才需要用它們找參考的資料列，而帳號只會改為 Closed、不會刪除（業務規則 8）。
+--   review_reply.replied_by、announcement.authored_by、toilet_revision.reviewed_by、
+--   toilet_management.claimed_by、toilet_amenity.updated_by
+-- （toilet_revision.reviewed_by 只在 JOIN user_account 時使用，查的是 user_account 的主鍵。）

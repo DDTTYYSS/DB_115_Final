@@ -17,7 +17,24 @@ TEXT_FIELDS = {  # field -> (最大長度, 可否為 NULL)
 SCALAR_FIELDS = {*TEXT_FIELDS, "latitude", "longitude", "category_id", "operation_status"}
 OPERATION_STATUS = {"Open", "TemporarilyClosed", "PermanentlyClosed"}
 AVAILABILITY = {"Available", "Unavailable", "Unknown"}
-TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")   # 00:00–23:59
+CLOSE_RE = re.compile(r"^(([01]\d|2[0-3]):[0-5]\d|24:00)$")   # 另外允許 24:00（只能當關閉時間）
+
+
+def check_period(open_time: str, close_time: str) -> None:
+    """時段為半開區間 [open_time, close_time)。全天開放為 00:00–24:00；跨午夜要拆成兩天各一筆。
+    歷史資料中的 23:59（舊約定）仍是合法的關閉時間，還原舊紀錄時可以被接受。"""
+    if not (TIME_RE.match(open_time) and CLOSE_RE.match(close_time)) or close_time <= open_time:
+        raise HTTPException(400, f"開放時間格式錯誤：{open_time}-{close_time}"
+                                 "（時間為 HH:MM；關閉時間須晚於開放時間，全天開放請用 00:00-24:00）")
+
+
+def check_no_overlap(periods: list[tuple[str, str]]) -> None:
+    """同一天的時段不可重疊（半開區間：08:00-12:00 與 12:00-17:00 相鄰、不算重疊）。"""
+    ordered = sorted(periods)
+    for (o1, c1), (o2, c2) in zip(ordered, ordered[1:]):
+        if o2 < c1:
+            raise HTTPException(400, f"開放時段重疊：{o1}-{c1} 與 {o2}-{c2}")
 
 
 def parse_hours(value: str) -> list[tuple[str, str]]:
@@ -28,9 +45,9 @@ def parse_hours(value: str) -> list[tuple[str, str]]:
             open_time, close_time = (x.strip() for x in part.split("-"))
         except ValueError:
             raise HTTPException(400, f"開放時間格式錯誤：{part}")
-        if not (TIME_RE.match(open_time) and TIME_RE.match(close_time)) or close_time <= open_time:
-            raise HTTPException(400, f"開放時間格式錯誤：{part}")
+        check_period(open_time, close_time)
         periods.append((open_time, close_time))
+    check_no_overlap(periods)
     return periods
 
 

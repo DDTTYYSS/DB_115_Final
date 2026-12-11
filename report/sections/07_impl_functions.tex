@@ -17,7 +17,8 @@ WITH cand AS (
         SELECT 1 FROM opening_hours oh
         WHERE oh.toilet_id = t.toilet_id
           AND oh.weekday = EXTRACT(DOW FROM now() AT TIME ZONE 'Asia/Taipei')::int
-          AND (now() AT TIME ZONE 'Asia/Taipei')::time BETWEEN oh.open_time AND oh.close_time)
+          AND oh.open_time <= (now() AT TIME ZONE 'Asia/Taipei')::time    -- 半開區間
+          AND (now() AT TIME ZONE 'Asia/Taipei')::time < oh.close_time)
     AND (SELECT count(*) FROM toilet_amenity ta      -- 篩選條件「設施須全部具備」
          WHERE ta.toilet_id = t.toilet_id AND ta.amenity_id = ANY(:amenity_ids)
            AND ta.availability_status = 'Available') = :amenity_count
@@ -33,7 +34,7 @@ LEFT JOIN LATERAL (
 WHERE t.dist <= :radius AND rs.avg_rating >= :min_rating
 ORDER BY t.dist LIMIT :limit;
 \end{sql}
-先以經緯度的範圍篩出候選（可使用索引），再計算與中心點的精確距離並過濾半徑；每間廁所的平均評分由有效的評論即時計算。目前開放、設施、最低評分三個條件（以及未列出的場所類別）只在使用者指定時才加入。查詢結束後，後端把這次搜尋的位置、條件與結果數寫入 MongoDB。
+先以經緯度的範圍篩出候選（可使用索引），再計算與中心點的精確距離並過濾半徑；每間廁所的平均評分由有效的評論即時計算。目前開放、設施、最低評分三個條件（以及未列出的場所類別）只在使用者指定時才加入。「目前開放」以半開區間 [\code{open_time}, \code{close_time}) 判斷：關門那一刻不算開放，全天開放存成 00:00–24:00，因此不使用 \code{BETWEEN}。查詢結束後，後端把這次搜尋的位置、條件與結果數寫入 MongoDB。
 
 \subsubsection*{F2　發表或修改評論（User）}
 \begin{sql}
@@ -146,7 +147,7 @@ LEFT JOIN managing_unit u ON u.unit_id = m.unit_id
 WHERE s.recent_count >= 10 AND s.before_count >= 30 AND s.recent_avg - s.before_avg <= -0.8
 ORDER BY change LIMIT 30;
 \end{sql}
-比較每間廁所近 90 天與更早之前的平均評分，找出樣本數足夠且平均下降 0.8 星以上的廁所。例如結果的第一筆（以 12 月 6 日的資料執行），近期 17 則評論平均 1.88 星，先前 32 則平均 3.56 星。這能及早發現清潔或設備出問題的地點。此查詢需要掃描整張評論表，是效能分析的對象（第~\ref{sec:performance} 節）。
+此查詢可回答「哪些廁所的評價在近期明顯變差」：比較每間廁所近 90 天與更早之前的平均評分，找出樣本數足夠且平均下降 0.8 星以上的廁所。在本專案的資料中，結果的第一筆（以 12 月 6 日的資料執行）近期 17 則評論平均 1.88 星，先前 32 則平均 3.56 星；評論是生成的，生成程式刻意讓約一成的廁所在最近四個月品質下滑或改善（第~\ref{sec:data} 節）。若在真實資料上觀察到相同結果，可解讀為該地點的清潔或設備可能出了問題，可列為優先稽查的對象。此查詢需要掃描整張評論表，是效能分析的對象（第~\ref{sec:performance} 節）。
 
 \subsubsection*{A4　編輯建議的處理效率}
 \begin{sql}
@@ -164,10 +165,10 @@ WHERE v.revision_type = 'UserSuggestion'
 GROUP BY u.unit_id, u.unit_name HAVING count(*) >= 30
 ORDER BY median_hours DESC NULLS FIRST LIMIT 30;
 \end{sql}
-計算各管理單位收到的建議數、目前積壓件數、核准率與處理時間的中位數。處理時間最長的單位中位數超過 600 小時，且有十餘件積壓。這能評估「使用者回報、管理單位審核」的流程是否順暢。
+此查詢可回答「各管理單位處理編輯建議的效率」：計算各單位收到的建議數、目前積壓件數、核准率與處理時間的中位數。在本專案的（生成）資料中，處理時間最長的單位中位數超過 600 小時，且有十餘件積壓。若在真實資料上觀察到相同結果，可解讀為該單位「使用者回報、管理單位審核」的流程不順暢，平臺應主動提醒或協助。
 
 \subsubsection*{A5　各場所類別的檢舉情況}
-依場所類別統計每千則評論被檢舉的次數，以及最後被隱藏的評論數（\code{db/analytics.sql} 的 A5，以 \code{review} 連接 \code{toilet}、\code{toilet_category} 並 \code{LEFT JOIN report} 後依類別彙總）。各類別每千則評論約有 14 至 19 次檢舉，差異不大，表示目前「3 筆自動隱藏」的門檻不需要依場所類別調整。
+依場所類別統計每千則評論被檢舉的次數，以及最後被隱藏的評論數（\code{db/analytics.sql} 的 A5，以 \code{review} 連接 \code{toilet}、\code{toilet_category} 並 \code{LEFT JOIN report} 後依類別彙總）。此查詢可回答「自動隱藏的門檻是否需要依場所類別調整」。在本專案的（生成）資料中，各類別每千則評論約有 14 至 19 次檢舉，差異不大；若在真實資料上觀察到相同結果，可解讀為「3 筆自動隱藏」的門檻不需要依場所類別調整。
 
 \subsubsection*{N1　缺廁所熱點（MongoDB）}
 \begin{sql}
@@ -184,7 +185,7 @@ db.events.aggregate([
                 distinct_users: { $size: "$users" } } },
   { $sort: { searches: -1 } }, { $limit: 20 } ])
 \end{sql}
-把近 90 天的搜尋位置依經緯度四捨五入到小數第二位（約一公里的網格）分組，找出搜尋次數多、平均結果卻不到 2 間的區域。排在前面的幾個網格在 90 天內各有約 350 次搜尋、來自約兩百位不同的使用者，多數有八到九成的搜尋沒有任何結果。這些是有需求卻沒有供給的地點，可作為增設公廁或邀請店家開放廁所的依據。這項分析只能由行為資料得到：交易資料只記錄了已存在的廁所，看不出「哪裡沒有」。
+此查詢可回答「哪裡有人找廁所卻找不到」：把近 90 天的搜尋位置依經緯度四捨五入到小數第二位（約一公里的網格）分組，找出搜尋次數多、平均結果卻不到 2 間的區域。在本專案的資料中，排在前面的幾個網格在 90 天內各有約 350 次搜尋、來自約兩百位不同的使用者，多數有八到九成的搜尋沒有任何結果。這個現象來自生成程式的設定：約 15\% 的搜尋刻意集中在 40 個周邊廁所稀少的地點（第~\ref{sec:data} 節），因此它說明的是查詢能找出這類熱點，而不是真實的需求分佈。若在真實資料上觀察到相同結果，可解讀為有需求卻沒有供給的地點，作為增設公廁或邀請店家開放廁所的依據。這項分析只能由行為資料得到：交易資料只記錄了已存在的廁所，看不出「哪裡沒有」。
 
 \subsubsection*{N2　篩選條件的使用次數與落空率（MongoDB）}
-把每筆搜尋紀錄的 \code{filters} 以 \code{\$objectToArray} 展開後依條件名稱分組，計算使用次數與結果為 0 的比例（\code{db/analytics_mongo.js} 的 N2）。使用設施篩選的搜尋有 44\% 找不到結果，高於「目前開放」的 23\%，表示設施資料不足是使用者找不到廁所的主因之一，也是平臺應優先補齊的資料。這個分析利用了 \code{filters} 結構不固定的特性，在關聯式資料庫中不容易表達。
+此查詢可回答「哪些篩選條件最常讓使用者找不到廁所」：把每筆搜尋紀錄的 \code{filters} 以 \code{\$objectToArray} 展開後依條件名稱分組，計算使用次數與結果為 0 的比例（\code{db/analytics_mongo.js} 的 N2）。在本專案的資料中，使用設施篩選的搜尋有 44\% 找不到結果，高於「目前開放」的 23\%。不過搜尋紀錄的結果數是生成程式估計的，並非實際查詢所得（第~\ref{sec:data} 節），這兩個比例反映的是估計方式。若在真實資料上觀察到相同結果，可解讀為設施資料不足是使用者找不到廁所的原因之一，平臺應優先補齊。結構不固定的 \code{filters} 在 MongoDB 中可以直接展開；若改存在 PostgreSQL 的 JSONB 欄位，以 \code{jsonb_object_keys} 也能做到同樣的統計。
