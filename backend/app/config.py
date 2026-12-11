@@ -19,7 +19,7 @@ def _load_dotenv() -> None:
 _load_dotenv()
 
 DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://toilet:toilet@localhost:5433/toilet")
-MONGO_URL = os.getenv("MONGO_URL", "mongodb://localhost:27017")
+MONGO_URL = os.getenv("MONGO_URL", "mongodb://localhost:27018")
 MONGO_DB = os.getenv("MONGO_DB", "toilet_logs")
 JWT_SECRET = os.getenv("JWT_SECRET", "dev-only-secret-change-me-before-deploying-0123456789")
 JWT_EXPIRE_DAYS = 7

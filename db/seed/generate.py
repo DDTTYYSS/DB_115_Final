@@ -27,7 +27,7 @@ from pymongo import ASCENDING, MongoClient
 
 from import_gov import DSN, copy_rows
 
-MONGO_URL = os.environ.get("MONGO_URL", "mongodb://localhost:27017")
+MONGO_URL = os.environ.get("MONGO_URL", "mongodb://localhost:27018")
 MONGO_DB = os.environ.get("MONGO_DB", "toilet_logs")
 
 TPE = timezone(timedelta(hours=8))

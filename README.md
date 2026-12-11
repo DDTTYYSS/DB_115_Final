@@ -34,7 +34,7 @@ docker compose exec -T postgres psql -U toilet -d toilet -c "VACUUM ANALYZE"
 docker compose exec -T mongo mongorestore --archive --gzip --drop < db/backup/toilet_logs.archive.gz
 ```
 
-PostgreSQL 對外使用 **5433** 埠（避免與本機已安裝的 PostgreSQL 衝突），MongoDB 使用 27017。
+PostgreSQL 對外使用 **5433** 埠、MongoDB 使用 **27018** 埠，避免與本機已安裝的 PostgreSQL、MongoDB 衝突（容器內仍是 5432、27017，所以 `docker compose exec` 的指令不受影響）。
 
 ### 2. 啟動後端
 

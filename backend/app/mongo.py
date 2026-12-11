@@ -18,8 +18,9 @@ events = _client[MONGO_DB]["events"]
 
 def ensure_indexes() -> None:
     try:
-        events.create_index([("type", 1), ("ts", -1)])
-        events.create_index([("toilet_id", 1), ("ts", -1)], sparse=True)
+        # 與 db/seed/generate.py 建立（也就是備份裡）的索引相同，還原後不會出現重複的索引
+        events.create_index([("type", 1), ("ts", 1)])            # 依類型與時間範圍篩選（N1–N3）
+        events.create_index([("type", 1), ("toilet_id", 1)])     # 某間廁所的瀏覽紀錄
         # TTL index：MongoDB 在背景自動刪除 ts 超過保存期限的文件
         events.create_index("ts", expireAfterSeconds=RETENTION_DAYS * 24 * 3600, name="ts_ttl")
     except Exception as exc:  # Mongo 沒開也要能啟動
