@@ -28,6 +28,7 @@ docker compose up -d
 gunzip -c db/backup/toilet.sql.gz | docker compose exec -T postgres psql -q -U toilet -d toilet
 # 套用備份之後的 schema 變更（可以重複執行；內容見 docs/schema_changes.md）
 docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U toilet -d toilet -f - < db/migrations/001_high_priority.sql
+docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U toilet -d toilet -f - < db/migrations/002_medium_priority.sql
 docker compose exec -T postgres psql -U toilet -d toilet -c "VACUUM ANALYZE"
 
 # MongoDB

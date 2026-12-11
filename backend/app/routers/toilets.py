@@ -7,8 +7,8 @@ from .. import revisions as rev
 from ..auth import current_account, get_units, managed_by, optional_account
 from ..db import tx
 from ..mongo import log_event
-from ..sql_common import (ANNOUNCEMENT_SELECT, PHOTO_SELECT, REVIEW_SELECT, SUMMARY_JOINS,
-                          SUMMARY_SELECT, fetch_revisions, open_at, review_obj)
+from ..sql_common import (ANNOUNCEMENT_SELECT, PHOTO_SELECT, REVIEW_SELECT, SEARCH_TEXT, SUMMARY_JOINS,
+                          SUMMARY_SELECT, fetch_revisions, open_at, review_obj, search_pattern)
 
 router = APIRouter(tags=["toilets"])
 
@@ -41,9 +41,10 @@ def search_toilets(lat: float | None = None, lng: float | None = None, radius: f
     params: dict = {"limit": limit, "account_id": account_id}
     filters: dict = {}
     if q:
-        # ILIKE '%q%' 由 pg_trgm 的 GIN index 支援
-        conds.append("(t.toilet_name ILIKE %(pattern)s OR t.address ILIKE %(pattern)s)")
-        params["pattern"] = f"%{q}%"
+        # 名稱或地址包含關鍵字（台／臺視為相同、%、_ 已跳脫），由 idx_toilet_search_trgm 支援。
+        # 寫入 MongoDB 的 q 仍是使用者的原始輸入。
+        conds.append(f"{SEARCH_TEXT} ILIKE %(pattern)s")
+        params["pattern"] = search_pattern(q)
     if category_id is not None:
         conds.append("t.category_id = %(category_id)s")
         params["category_id"] = filters["category_id"] = category_id

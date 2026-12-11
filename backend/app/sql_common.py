@@ -38,6 +38,18 @@ def open_at(dow: str = NOW_DOW, tod: str = NOW_TIME, toilet: str = "t") -> str:
           AND oh.open_time <= {tod} AND {tod} < oh.close_time)"""
 
 
+# ---------------------------------------------------------------- 關鍵字搜尋
+# 條件：toilet_search_text(t.toilet_name, t.address) ILIKE <search_pattern(q)>
+# toilet_search_text 是資料庫中的 IMMUTABLE 函式，把「台」換成「臺」，並有同名的 trigram GIN index。
+SEARCH_TEXT = "toilet_search_text(t.toilet_name, t.address)"
+
+
+def search_pattern(q: str) -> str:
+    """把使用者的關鍵字轉成 ILIKE 的 pattern：跳脫萬用字元，並與資料做相同的「台→臺」正規化。"""
+    escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped.replace('台', '臺')}%"
+
+
 # ---------------------------------------------------------------- Review
 # 回覆只在本身為 Active 時帶出；父評論非 Active 時由 review_obj 連動隱藏回覆。
 _REVIEW_COLS = """

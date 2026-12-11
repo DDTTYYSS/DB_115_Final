@@ -20,15 +20,16 @@
 
 ## E2 關鍵字搜尋
 
-`toilet_name ILIKE '%關鍵字%' OR address ILIKE '%關鍵字%'`，一般 B-tree 無法處理前後都有萬用字元的比對，改用 `pg_trgm` 的 GIN index。
+`toilet_search_text(toilet_name, address) ILIKE '%關鍵字%'`，一般 B-tree 無法處理前後都有萬用字元的比對，改用 `pg_trgm` 的 GIN index：`idx_toilet_search_trgm ON toilet USING gin (toilet_search_text(toilet_name, address) gin_trgm_ops)`。`toilet_search_text` 把名稱與地址以 `chr(31)` 接起來並把「台」換成「臺」，後端對關鍵字做同樣的替換，所以「台北車站」與「臺北車站」送進資料庫的 pattern 相同（migration 002 之前，「台北車站」找到 0 筆，現在與「臺北車站」同為 44 筆）。
 
 | 情況 | 執行時間 | 執行計畫 |
 |---|---|---|
-| a. 「臺北車站」，有 trigram index | **0.2 ms** | 兩個 Bitmap Index Scan 做 BitmapOr |
+| a. 「臺北車站」，有 trigram index | **0.2 ms** | 一個 Bitmap Index Scan on `idx_toilet_search_trgm`（002 之前是名稱、地址兩個索引做 BitmapOr） |
 | b. 「臺北車站」，沒有 trigram index | 45–63 ms | Seq Scan |
 | c. 「捷運」（兩個字） | 52–125 ms | Seq Scan |
 
 - 三個字以上的關鍵字快約 250 倍。
+- 表中數字是 002 之前（名稱、地址兩個索引）量的。改為單一運算式索引後重跑三次：a 0.11–0.21 ms、b 45.9–63.3 ms、c 48.1–53.6 ms，與上表同一量級，因此不更新。
 - **限制**：trigram 需要至少三個字元才能組成一組，兩個字的中文關鍵字（「捷運」「公園」）用不到索引，planner 會選循序掃描。目前資料量下約 50–100 ms，可以接受；資料量再大時要改用支援 bigram 的方案（例如 `pg_bigm`）或全文檢索。
 
 ## E3 分析查詢「近期評價下滑的廁所」：兩種寫法

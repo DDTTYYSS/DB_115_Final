@@ -265,9 +265,14 @@ CREATE INDEX idx_report_reporter ON report (reported_by);
 
 -- 附近搜尋：bounding box 先篩，再算精確距離
 CREATE INDEX idx_toilet_geo ON toilet (latitude, longitude);
--- 關鍵字搜尋
-CREATE INDEX idx_toilet_name_trgm    ON toilet USING gin (toilet_name gin_trgm_ops);
-CREATE INDEX idx_toilet_address_trgm ON toilet USING gin (address gin_trgm_ops);
+-- 關鍵字搜尋：查詢與索引使用同一個 IMMUTABLE 函式。名稱與地址以 chr(31) 分隔接成一個字串
+-- （關鍵字不會跨越兩者的交界而誤配），並把「台」換成「臺」，使用者輸入「台北車站」也找得到「臺北車站」。
+-- 後端以 sql_common.search_pattern() 對關鍵字做同樣的替換，並跳脫 %、_、\。
+CREATE OR REPLACE FUNCTION toilet_search_text(name text, address text)
+RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS
+$$ SELECT replace(name || chr(31) || address, '台', '臺') $$;
+CREATE INDEX idx_toilet_search_trgm
+    ON toilet USING gin (toilet_search_text(toilet_name, address) gin_trgm_ops);
 CREATE INDEX idx_toilet_district ON toilet (district_id);
 CREATE INDEX idx_toilet_category ON toilet (category_id);
 CREATE INDEX idx_toilet_created_by ON toilet (created_by) WHERE created_by IS NOT NULL;
