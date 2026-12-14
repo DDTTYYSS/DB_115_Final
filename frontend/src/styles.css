@@ -82,6 +82,7 @@ main { flex: 1; min-height: 0; overflow: auto; }
 .page.tiny { max-width: 440px; padding-top: 48px; }
 .page-head { margin-bottom: 14px; }
 .page-head h2 { margin: 4px 0; }
+.review-refresh-control { margin-bottom: 14px; }
 
 /* ---- 通用元件 ---- */
 .row { display: flex; gap: 8px; align-items: center; }

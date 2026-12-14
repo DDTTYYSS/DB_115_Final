@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../../api'
 import { useAutoRefresh } from '../../hooks'
 import { useMeta } from '../../context'
@@ -48,19 +48,22 @@ export default function ManagerRevisions() {
   const [list, setList] = useState(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [refreshPaused, setRefreshPaused] = useState(false)
+  const refreshPausedRef = useRef(false)
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (force = false) => {
     try {
-      setList(await api.managerRevisions(status))
-    } catch (e) { setError(e.detail) }
+      const rows = await api.managerRevisions(status)
+      if (force || !refreshPausedRef.current) setList(rows)
+    } catch (e) { if (force || !refreshPausedRef.current) setError(e.detail) }
   }, [status])
-  useEffect(() => { setList(null); load() }, [load])
-  useAutoRefresh(load)
+  useEffect(() => { setList(null); load(true) }, [load])
+  useAutoRefresh(() => { if (!refreshPausedRef.current) load() })
 
   const done = (ok, conflict) => {
     setNotice(ok || '')
     setError(conflict || '')
-    load()
+    load(true)
   }
 
   return (
@@ -69,10 +72,24 @@ export default function ManagerRevisions() {
         <h2>編輯建議審核</h2>
         <div className="tabs">
           {Object.entries(REVISION_STATUS_LABEL).map(([k, v]) => (
-            <button key={k} className={status === k ? 'on' : ''} onClick={() => { setNotice(''); setError(''); setStatus(k) }}>{v}</button>
+            <button key={k} className={status === k ? 'on' : ''} onClick={() => { setNotice(''); setError(''); refreshPausedRef.current = false; setRefreshPaused(false); setStatus(k) }}>{v}</button>
           ))}
         </div>
       </div>
+      {status === 'Pending' && (
+        <div className="row wrap review-refresh-control">
+          <button type="button" aria-pressed={refreshPaused} onClick={() => {
+            refreshPausedRef.current = !refreshPaused
+            setRefreshPaused(!refreshPaused)
+            if (refreshPaused) load(true)
+          }}>
+            {refreshPaused ? '恢復自動更新' : '暫停自動更新'}
+          </button>
+          <span className="muted small">
+            {refreshPaused ? '已暫停背景更新；另一位管理員處理後仍可送出，以查看衝突結果。' : '清單每 4 秒更新；雙人審核展示時可先暫停。'}
+          </span>
+        </div>
+      )}
       <ErrorBox error={error} />
       {notice && <div className="banner success">{notice}</div>}
       {!list && !error && '載入中…'}
