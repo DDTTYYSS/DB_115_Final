@@ -12,8 +12,13 @@
   \setCJKmonofont{Noto Sans CJK TC}
 }{
   \setCJKmainfont[BoldFont={Songti TC Bold}]{Songti TC}
-  \setCJKsansfont{PingFang TC}
-  \setCJKmonofont{PingFang TC}
+  \IfFontExistsTF{PingFang TC}{
+    \setCJKsansfont{PingFang TC}
+    \setCJKmonofont{PingFang TC}
+  }{
+    \setCJKsansfont{Heiti TC}
+    \setCJKmonofont{Heiti TC}
+  }
 }
 
 \usepackage{graphicx}
@@ -65,6 +70,7 @@
 \input{sections/08_impl_performance}
 \input{sections/09_impl_concurrency}
 \input{sections/09b_limitations}
+\clearpage
 \input{sections/10_division_reflection}
 
 \end{document}
